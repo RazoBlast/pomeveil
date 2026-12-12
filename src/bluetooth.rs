@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 type Properties = BTreeMap<String, Variant>;
 type Interfaces = BTreeMap<String, Properties>;
 type Objects = BTreeMap<ObjectPath, Interfaces>;
+const ANCS_UUID: &str = "7905f431-b5ce-4e99-a40f-4b1e122d00d0";
 const REPLY: &str = "(a{oa{sa{sv}}})";
 
 pub fn scan() -> Scan {
@@ -71,6 +72,13 @@ fn phone_class(props: &Properties) -> Option<bool> {
     }
 }
 
+fn has_ancs(props: &Properties) -> bool {
+    props
+        .get("UUIDs")
+        .and_then(Variant::get::<Vec<String>>)
+        .is_some_and(|ids| ids.iter().any(|id| id.eq_ignore_ascii_case(ANCS_UUID)))
+}
+
 fn connected_device(ifaces: &Interfaces) -> Option<Device> {
     let props = ifaces.get("org.bluez.Device1")?;
     if !props.get("Connected")?.get::<bool>()? {
@@ -86,12 +94,16 @@ fn connected_device(ifaces: &Interfaces) -> Option<Device> {
             .clone()
             .any(|s| s.to_ascii_lowercase().contains(needle))
     };
-    let apple = props.get("Modalias").and_then(Variant::str).map(|id| {
-        let id = id.to_ascii_lowercase();
-        id.starts_with("bluetooth:v004cp") || id.starts_with("usb:v05acp")
-    });
+    let apple = props
+        .get("Modalias")
+        .and_then(Variant::str)
+        .filter(|id| !id.is_empty())
+        .map(|id| {
+            let id = id.to_ascii_lowercase();
+            id.starts_with("bluetooth:v004cp") || id.starts_with("usb:v05acp")
+        });
     let phone = phone_class(props);
-    let kind = if apple == Some(true) && phone == Some(true) {
+    let kind = if phone == Some(true) && apple.unwrap_or_else(|| has_ancs(props)) {
         Kind::IPhone
     } else if named("airpods") {
         Kind::AirPods
@@ -181,6 +193,61 @@ mod tests {
         assert_eq!(devices[0].battery, Some(60));
         assert_eq!(devices[0].os, None);
         assert_eq!(devices[1].kind, Kind::AirPods);
+    }
+
+    #[test]
+    fn renamed_le_phone_without_modalias_uses_ancs() {
+        let mut data = fixture(true);
+        add(&mut data, 1, "Pocket", true, Some(47));
+        let props = data
+            .get_mut(&ObjectPath::try_from("/org/bluez/hci0/dev_1").unwrap())
+            .unwrap()
+            .get_mut("org.bluez.Device1")
+            .unwrap();
+        props.insert("Alias".into(), "Pocket".to_variant());
+        props.insert("Class".into(), 0x7a020cu32.to_variant());
+        props.insert(
+            "UUIDs".into(),
+            vec![
+                "0000180f-0000-1000-8000-00805f9b34fb",
+                "7905F431-B5CE-4E99-A40F-4B1E122D00D0",
+            ]
+            .to_variant(),
+        );
+        let devices = parse(&(data,).to_variant()).unwrap();
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].kind, Kind::IPhone);
+        assert_eq!(devices[0].name, "Pocket");
+        assert_eq!(devices[0].battery, Some(47));
+    }
+
+    #[test]
+    fn ancs_fallback_requires_a_connected_phone_without_conflicting_metadata() {
+        let mut props = Properties::from([
+            ("Connected".into(), true.to_variant()),
+            ("UUIDs".into(), vec![ANCS_UUID].to_variant()),
+            ("Icon".into(), "phone".to_variant()),
+        ]);
+        let detect = |p: &Properties| {
+            connected_device(&Interfaces::from([("org.bluez.Device1".into(), p.clone())]))
+        };
+        assert_eq!(detect(&props).unwrap().kind, Kind::IPhone);
+        for (key, value) in [
+            ("Connected", false.to_variant()),
+            ("Modalias", "bluetooth:v1234p0001d0100".to_variant()),
+            ("Class", 0x010cu32.to_variant()),
+            (
+                "UUIDs",
+                vec!["0000180f-0000-1000-8000-00805f9b34fb"].to_variant(),
+            ),
+            ("UUIDs", ANCS_UUID.to_variant()),
+        ] {
+            let mut changed = props.clone();
+            changed.insert(key.into(), value);
+            assert!(detect(&changed).is_none(), "{key}");
+        }
+        props.remove("Icon");
+        assert!(detect(&props).is_none());
     }
 
     #[test]

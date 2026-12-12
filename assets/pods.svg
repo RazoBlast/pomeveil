@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="100" viewBox="0 0 120 100">
+<defs>
+<linearGradient id="case"><stop stop-color="#bcbcc1"/><stop offset=".065" stop-color="#e7e7ec"/><stop offset=".2" stop-color="#fff"/><stop offset=".57" stop-color="#f8f8fb"/><stop offset=".92" stop-color="#e4e4eb"/><stop offset="1" stop-color="#b7b8bc"/></linearGradient>
+<linearGradient id="shade" x2="0" y2="1"><stop stop-color="#fff" stop-opacity="0"/><stop offset=".74" stop-color="#888994" stop-opacity="0.09"/><stop offset="1" stop-color="#64646b" stop-opacity=".45"/></linearGradient>
+<radialGradient id="bud" cx=".33" cy=".23" r=".78"><stop stop-color="#fff"/><stop offset=".55" stop-color="#f3f3f6"/><stop offset=".9" stop-color="#c2c2ca"/><stop offset="1" stop-color="#96969c"/></radialGradient>
+<g id="ear">
+<rect x="22" y="19" width="36" height="30" rx="15" fill="#b3b3b8"/>
+<ellipse cx="40" cy="36" rx="15.5" ry="14" fill="url(#bud)"/>
+<rect x="29" y="29" width="13" height="5" rx="2.5" fill="#212125" transform="rotate(32 35 31)"/>
+<path d="M33 39Q36 35 40 39L47 52H37Z" fill="url(#case)"/>
+<ellipse cx="52" cy="43" rx="6.5" ry="9" fill="url(#bud)" transform="rotate(-32 52 43)"/>
+</g></defs>
+<rect x="17" y="15" width="86" height="38" rx="19" fill="url(#case)" stroke="#bebec6" stroke-width=".7"/>
+<use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#ear"/>
+<use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#ear" transform="translate(120 0) scale(-1 1)"/>
+<path id="body" d="M17 49Q17 47 20 47H100Q103 47 103 49V69Q103 91 81 91H39Q17 91 17 69Z" fill="url(#case)" stroke="#c0c1c8" stroke-width=".8"/>
+<path d="M17 49H103V69Q103 91 81 91H39Q17 91 17 69Z" fill="url(#shade)"/>
+<path d="M39 48H81Q80 51 75 51H45Q40 51 39 48" fill="#d2d2d6"/>
+<circle cx="60" cy="63" r="1.6" fill="#2cc76d"/></svg>

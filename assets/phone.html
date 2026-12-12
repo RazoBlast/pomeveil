@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Orchard</title>
+<style>
+:root{--paper:#ffffff;--ink:#000000;--muted:#606060;--card:white;--accent:#000000;--line:#dddddd;--wash:#ededed}
+@media(prefers-color-scheme:dark){:root{--paper:#000000;--ink:#ffffff;--muted:#bbbbbb;--card:#121212;--accent:#ffffff;--line:#303030;--wash:#222222}}
+*{box-sizing:border-box}
+body{margin:auto;max-width:590px;background:var(--paper);color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;padding:24px 18px calc(30px + env(safe-area-inset-bottom))}
+header{display:flex;gap:11px;align-items:center;margin-bottom:24px}
+svg{width:44px;flex:none}
+h1,h2,p{margin:0}
+h1{font-size:25px;line-height:1.15;letter-spacing:-.9px}
+h2{letter-spacing:-.45px;font-size:20px}
+p,small{color:var(--muted);font-size:14px}
+section{background:var(--card);border:1px solid var(--line);padding:18px;border-radius:21px;box-shadow:0 3px 12px #00000006;margin:14px 0}
+section>*+*{margin-top:12px}
+button,textarea,.upload{font:inherit;display:block;width:100%;border:0}
+button,.upload{color:var(--paper);background:var(--ink);font-weight:600;border-radius:28px;text-align:center;padding:11px 14px;cursor:pointer}
+*{accent-color:var(--ink);outline-color:var(--ink)}
+::selection{background:var(--ink);color:var(--paper)}
+button:disabled{opacity:.5}
+textarea{border:1px solid var(--line);color:var(--ink);background:var(--paper);padding:12px;border-radius:13px;resize:vertical}
+a{display:block;color:var(--accent);padding:12px 0;overflow-wrap:anywhere;border-top:1px solid var(--line);text-decoration:none}
+a small{display:block}
+[hidden]{display:none!important}
+#code{font-size:35px;font-weight:650;letter-spacing:6px;color:var(--accent)}
+#pairing{text-align:center;padding:32px 18px}
+#feedback{position:sticky;bottom:16px;text-align:center;background:var(--wash);color:var(--ink);box-shadow:0 4px 20px #0001;border-radius:16px;padding:12px;overflow-wrap:anywhere}
+#feedback:empty{display:none}
+#received{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--paper);border-radius:12px;padding:12px;max-height:12rem;overflow:auto}
+footer{text-align:center;margin-top:22px}
+#copy{color:var(--accent);background:var(--wash)}
+@media(prefers-reduced-motion:no-preference){section{animation:appear .24s ease-out}button:active{transform:scale(.98)}@keyframes appear{from{opacity:0;transform:translateY(4px)}}}
+</style>
+<header>
+<svg viewBox="0 0 128 128" aria-hidden="true"><defs><linearGradient id="sky" x2=".8" y2="1"><stop stop-color="#888888"/><stop offset=".55" stop-color="#333333"/><stop offset="1" stop-color="#111111"/></linearGradient></defs>
+<rect width="128" height="128" rx="32" fill="url(#sky)"/><path fill="white" d="M62 45C61 26 76 16 97 17 95 35 82 47 62 45Z"/><path fill="none" stroke="white" stroke-width="14" d="M84 56a31 31 0 1 1-31-10"/></svg>
+<div><h1>Orchard</h1><p id="status" role="status">Connecting…</p></div>
+</header>
+<section id="pairing"><h2 id="title">Connect to Linux</h2><div id="code"></div><p id="instructions">Scan the QR code from Orchard on your computer.</p></section>
+<main hidden>
+<section id="inbox" hidden><h2>From Linux</h2>
+<div id="copybox" hidden><div id="received"></div><button id="copy">Copy Text</button></div>
+<div id="downloads"></div><div id="links"></div></section>
+<section><h2>Send Safari tabs</h2>
+<p>Copy a link or use Copy Links on a Safari tab group. Paste here to send up to 40 tabs.</p>
+<textarea id="urls" aria-label="Tab links" placeholder="https://example.com" rows="2" autocapitalize="none" autocorrect="off" spellcheck="false"></textarea>
+<button id="sendTabs">Send Tabs</button></section>
+<section><h2>Clipboard</h2>
+<textarea id="text" aria-label="Clipboard text" placeholder="Paste or type text" rows="3" spellcheck="false"></textarea>
+<button id="sendText">Send Text</button></section>
+<section><h2>Files</h2><p>Up to 20 files and 256 MiB per session. Save them in Orchard on Linux before the session ends.</p>
+<input id="files" type="file" multiple aria-label="Select files" style="max-width:100%"><button id="upload">Send Files</button></section>
+<footer><p>End sharing in Orchard on Linux.</p></footer>
+</main>
+<p id="feedback" role="status"></p>
+<script>
+'use strict';
+const el=id=>document.getElementById(id), main=document.querySelector('main');
+let key='',previous='',timer,stopped=false,deadline=0;
+function feedback(message){el('feedback').textContent=message;clearTimeout(timer);timer=setTimeout(()=>el('feedback').textContent='',5500)}
+function end(reason){
+ stopped=true;key='';previous='';try{sessionStorage.removeItem('orchard')}catch{}
+ main.hidden=true;el('pairing').hidden=false;el('title').textContent='Session closed';
+ el('instructions').textContent=reason;el('status').textContent='Disconnected';
+ for(const id of ['code','links','downloads','received','feedback'])el(id).replaceChildren();
+ for(const id of ['urls','text','files'])el(id).value='';
+}
+async function call(path,method='GET',body,type){
+ const headers={Authorization:'Bearer '+key};
+ if(type)headers['Content-Type']=type;
+ const resp=await fetch(path,{method,headers,body,cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});
+ if(resp.status===401||resp.status===409){end('Start a fresh session on Linux and scan its new QR code.');throw Error('This code is no longer valid.')}
+ if(!resp.ok)throw Error(({413:'Sharing limit reached. Try a smaller selection.',400:'Check the input or file name.',429:'An upload is in progress.',507:'Not enough space on Linux.'})[resp.status]||'Unable to send. Check the session on Linux.');
+ return resp;
+}
+function show(items){
+ if(items.pending){
+  el('code').textContent=items.code;el('instructions').textContent='Match this code in Orchard and approve on Linux.';el('status').textContent='Waiting for approval';return
+ }
+ main.hidden=false;el('pairing').hidden=true;
+ el('inbox').hidden=!items.text&&!items.files.length&&!items.tabs.length;
+ el('received').textContent=items.text;el('copybox').hidden=!items.text;
+ const links=el('links');links.replaceChildren();
+ for(const tab of items.tabs.reverse()){
+  const a=document.createElement('a');a.href=tab;
+  if(!['https:','http:'].includes(a.protocol))continue;
+  a.target='_blank';a.rel='noopener noreferrer';a.textContent=tab;links.append(a)
+ }
+ const downloads=el('downloads');downloads.replaceChildren();
+ for(const file of items.files){
+  const a=document.createElement('a');a.href='/download/'+file.id;a.download=file.name;
+  a.textContent='↓ '+file.name;const detail=document.createElement('small');
+  detail.textContent=file.size.toLocaleString()+' bytes';a.append(detail);downloads.append(a)
+ }
+}
+let lastSuccess=Date.now();
+async function poll(){
+ if(stopped)return;
+ if(Date.now()>=deadline)return end('Start a new session to share again.');
+ try{
+  const state=await (await call('/state')).text();
+  if(stopped)return;
+  lastSuccess=Date.now();
+  if(previous!==state){show(JSON.parse(state));previous=state}
+  if(!main.hidden)el('status').textContent='Connected to Linux';
+ }catch{
+  if(stopped)return;
+  el('status').textContent='Reconnecting…';
+  if(Date.now()-lastSuccess>15000)return end('Check your Wi-Fi and reconnect from Linux.');
+ }
+ setTimeout(poll,1800)
+}
+async function start(){
+ const invite=location.hash.slice(1);
+ history.replaceState(null,'','/');
+ if(/^[0-9a-f]{48}$/.test(invite)){
+  key=invite;const pair=await (await call('/pair','POST')).json();key=pair.key;
+  deadline=Date.now()+pair.remaining*1000;
+  try{sessionStorage.setItem('orchard',JSON.stringify({key,deadline}))}catch{}
+ }else{
+  const saved=JSON.parse(sessionStorage.getItem('orchard')||'null');
+  if(!saved)return end('Scan the QR code from Orchard on Linux.');
+  key=saved.key;deadline=saved.deadline;
+ }
+ poll()
+}
+function action(id,fn){
+ const b=el(id);b.onclick=async()=>{
+  b.disabled=true;
+  try{await fn()}catch(e){feedback(e.message)}finally{b.disabled=false}
+ }
+}
+action('copy',async()=>{
+ try{await navigator.clipboard.writeText(el('received').textContent);feedback('Copied')}
+ catch{
+  const selection=getSelection();selection.selectAllChildren(el('received'));
+  feedback(document.execCommand('copy')?'Copied':'Text selected. Tap Copy.')
+ }
+});
+function extract(raw){
+ return Array.from(new Set(raw.split(/\s+/).filter(v=>/^https?:\/\//i.test(v)).map(v=>{
+  try{const url=new URL(v);return url.username||url.password?'':url.href}catch{return ''}
+ }).filter(Boolean)))
+}
+el('urls').addEventListener('paste',e=>{
+ const data=e.clipboardData;if(!data)return;
+ let links=extract(data.getData('text/uri-list'));
+ if(!links.length){
+  const template=document.createElement('template');template.innerHTML=data.getData('text/html');
+  links=extract(Array.from(template.content.querySelectorAll('a[href]'),a=>a.getAttribute('href')).join('\n'));
+ }
+ if(links.length){e.preventDefault();el('urls').value=links.join('\n')}
+});
+action('sendTabs',async()=>{
+ const links=extract(el('urls').value);
+ if(!links.length||links.length>40)throw Error('Paste 1–40 web links.');
+ await call('/tabs','POST',JSON.stringify(links),'application/json');
+ el('urls').value='';feedback('Sent '+links.length+' to Safari in Orchard')
+});
+action('sendText',async()=>{
+ const value=el('text').value;if(!value)throw Error('Enter text first.');
+ await call('/clip','POST',value,'text/plain;charset=UTF-8');
+ if(el('text').value===value)el('text').value='';feedback('Sent to Clipboard in Orchard')
+});
+action('upload',async()=>{
+ const files=Array.from(el('files').files);
+ if(!files.length)throw Error('Select a file first.');
+ if(files.length>20||files.reduce((sum,f)=>sum+f.size,0)>268435456)throw Error('Choose up to 20 files, 256 MiB total.');
+ let done=0;
+ try{
+  for(const file of files){
+   el('upload').textContent='Sending '+(done+1)+' of '+files.length+'…';
+   await call('/upload/'+encodeURIComponent(file.name),'PUT',file,'application/octet-stream');done++
+  }
+  el('files').value='';feedback('Sent to File Sharing in Orchard')
+ }catch(e){throw Error(done+' sent. '+e.message)}
+ finally{el('upload').textContent='Send Files'}
+});
+start().catch(()=>end('Reopen Connect on Linux and scan a fresh QR code.'));
+</script>
+</html>

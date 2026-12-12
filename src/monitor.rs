@@ -1,0 +1,239 @@
+use crate::{
+    backend::{Device, Scan, Source},
+    ui::*,
+};
+use gtk::{Align, Box as Row, gio, glib, prelude::*};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+#[derive(Default)]
+struct Feed {
+    busy: Cell<bool>,
+    last: RefCell<Option<Scan>>,
+}
+
+pub struct Monitor {
+    usb: Feed,
+    bluetooth: Feed,
+    pub summary: gtk::Label,
+    pub cards: Row,
+    pub devices: Row,
+    pub airpods: Row,
+    pub phones: Row,
+    refresh: gtk::Button,
+    window: glib::WeakRef<gtk::ApplicationWindow>,
+}
+
+impl Monitor {
+    pub fn new(window: &gtk::ApplicationWindow) -> Rc<Self> {
+        let monitor = Rc::new(Self {
+            usb: Feed::default(),
+            bluetooth: Feed::default(),
+            summary: label("Checking…", "muted"),
+            cards: row(16),
+            devices: col(12),
+            airpods: col(12),
+            phones: col(8),
+            refresh: action("Refresh", "link"),
+            window: window.downgrade(),
+        });
+        monitor.cards.set_homogeneous(true);
+        monitor.cards.set_visible(false);
+        let weak = Rc::downgrade(&monitor);
+        monitor.refresh.connect_clicked(move |_| {
+            if let Some(m) = weak.upgrade() {
+                m.poll()
+            }
+        });
+        let weak = Rc::downgrade(&monitor);
+        window.connect_map(move |_| {
+            if let Some(m) = weak.upgrade() {
+                m.poll()
+            }
+        });
+        let weak = Rc::downgrade(&monitor);
+        glib::timeout_add_seconds_local(8, move || {
+            let Some(m) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if m.window.upgrade().is_some_and(|w| w.is_mapped()) {
+                m.poll()
+            }
+            glib::ControlFlow::Continue
+        });
+        monitor.render();
+        monitor
+    }
+
+    pub fn header(&self) -> Row {
+        let title = section("Live Connections");
+        title.append(&self.refresh);
+        title
+    }
+
+    fn feed(&self, source: Source) -> &Feed {
+        match source {
+            Source::Usb => &self.usb,
+            Source::Bluetooth => &self.bluetooth,
+        }
+    }
+
+    fn poll(self: &Rc<Self>) {
+        self.refresh.set_sensitive(false);
+        for source in Source::ALL {
+            if self.feed(source).busy.replace(true) {
+                continue;
+            }
+            let weak = Rc::downgrade(self);
+            glib::spawn_future_local(async move {
+                let result = gio::spawn_blocking(move || source.scan())
+                    .await
+                    .unwrap_or_else(|_| Err("Discovery stopped unexpectedly. Try Refresh.".into()));
+                let Some(m) = weak.upgrade() else { return };
+                let feed = m.feed(source);
+                feed.busy.set(false);
+                if feed.last.borrow().as_ref() != Some(&result) {
+                    feed.last.replace(Some(result));
+                    m.render();
+                }
+                m.refresh
+                    .set_sensitive(!m.usb.busy.get() && !m.bluetooth.busy.get());
+            });
+        }
+    }
+
+    fn render(&self) {
+        clear(&self.cards);
+        clear(&self.devices);
+        clear(&self.airpods);
+        clear(&self.phones);
+        let mut count = 0;
+        for source in Source::ALL {
+            let result = self.feed(source).last.borrow();
+            let note = match result.as_ref() {
+                None => "Checking connection…",
+                Some(Err(problem)) => problem.as_str(),
+                Some(Ok(found)) if found.is_empty() => source.idle(),
+                Some(Ok(found)) => {
+                    for device in found {
+                        self.devices.append(&line(source, device));
+                        if source == Source::Bluetooth {
+                            self.airpods.append(&line(source, device));
+                        } else {
+                            self.phones
+                                .append(&phone_row(&device.model, device.os.as_deref()));
+                        }
+                        if count < 3 {
+                            self.cards.append(&live_card(source, device))
+                        }
+                        count += 1;
+                    }
+                    continue;
+                }
+            };
+            if source == Source::Usb {
+                self.phones.append(&copy(note));
+            }
+            let status = row(12);
+            status.add_css_class("item");
+            status.append(&art(source.kind(), 42));
+            let detail = col(3);
+            detail.append(&label(source.label(), "card-title"));
+            detail.append(&copy(note));
+            status.append(&detail);
+            self.devices.append(&status);
+            if source == Source::Bluetooth {
+                let intro = panel();
+                intro.append(&art("AirPods", 105));
+                let l = copy(note);
+                l.set_halign(Align::Center);
+                intro.append(&l);
+                self.airpods.append(&intro);
+            }
+        }
+        let status = if count > 0 {
+            format!("{count} connected")
+        } else if self.usb.last.borrow().is_none() || self.bluetooth.last.borrow().is_none() {
+            "Checking…".into()
+        } else if self.usb.last.borrow().as_ref().is_some_and(Result::is_err)
+            || self
+                .bluetooth
+                .last
+                .borrow()
+                .as_ref()
+                .is_some_and(Result::is_err)
+        {
+            "Discovery limited".into()
+        } else {
+            "None connected".into()
+        };
+        self.summary.set_text(&status);
+        self.cards.set_visible(count != 0);
+    }
+}
+
+fn line(source: Source, device: &Device) -> Row {
+    let item = row(14);
+    item.add_css_class("item");
+    item.append(&art(model_art(source.kind(), &device.model), 54));
+    let detail = col(3);
+    detail.set_hexpand(true);
+    let title = label(&device.name, "card-title");
+    title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    title.set_tooltip_text(Some(&device.name));
+    detail.append(&title);
+    let meta = device.detail();
+    let text = if meta.is_empty() {
+        source.label().to_owned()
+    } else {
+        format!("{} · {meta}", source.label())
+    };
+    let subtitle = label(&text, "muted");
+    subtitle.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    subtitle.set_tooltip_text(Some(&text));
+    detail.append(&subtitle);
+    item.append(&detail);
+    item.append(&label(&device.level(), "card-title"));
+    item
+}
+
+fn live_card(source: Source, device: &Device) -> gtk::Button {
+    let text = match device.battery {
+        Some(p) => format!("{} · {p}%", source.label()),
+        None => format!("{} · —", source.label()),
+    };
+    let card = device_card(
+        model_art(source.kind(), &device.model),
+        &device.name,
+        &text,
+        true,
+    );
+    card.set_tooltip_text(Some(&format!("{} · {}", device.name, device.level())));
+    card.connect_clicked(move |b| {
+        if let Some(stack) = b
+            .ancestor(gtk::Stack::static_type())
+            .and_downcast::<gtk::Stack>()
+        {
+            stack.set_visible_child_name(if source == Source::Bluetooth {
+                "AirPods"
+            } else {
+                "My Devices"
+            });
+        }
+    });
+    card
+}
+
+pub fn phone_row(model: &str, version: Option<&str>) -> Row {
+    let line = row(12);
+    line.append(&art(model_art("iPhone", model), 40));
+    let name = label(model, "card-title");
+    name.set_hexpand(true);
+    name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    name.set_tooltip_text(Some(model));
+    line.append(&name);
+    line.append(&label(version.unwrap_or("iOS unknown"), "secondary"));
+    line
+}

@@ -1,0 +1,47 @@
+# Orchard
+
+Orchard is a native Rust and GTK4 desktop app for Linux. Device discovery runs locally without a Mac or an Apple account.
+
+## Using Orchard
+
+Launch **Orchard** from the application menu or run `~/.local/bin/orchard`. On Hyprland the middle window control hides the app. Launch it again to bring it back. Ctrl+1 through Ctrl+8 navigate the top bar.
+
+Open **My Devices → Live Connections**. Orchard checks USB and Bluetooth separately when the window opens and every eight seconds while mapped. **Refresh** starts an immediate check. Slow checks run off the GTK thread and never overlap on the same connection type. Closing the app stops monitoring. There is no background service yet.
+
+Run `orchard --status` to check both sources once without a display. It prints connected device names and available readings, never saves a device inventory, and returns a nonzero exit code if either source reports an error. No connected hardware is a valid result.
+
+- **USB** — Connect an iPhone with a data cable. Orchard reads Linux USB descriptors and requests basic metadata in simple mode. For iOS 7 and later, Orchard checks the exact USB identifier against the local pairing list. If it matches, Orchard uses the libimobiledevice handshake to validate the session and request only battery data. If trust is missing, the session fails or no battery fields are returned, Orchard uses simple mode. iOS can restrict readings. Orchard never runs the pair or unpair command. A generic iPhone row means only partial information was available. Unknown model identifiers appear as reported.
+- **AirPods** — Connect them in your system Bluetooth settings. Orchard checks connected BlueZ devices whose Bluetooth name or alias contains “AirPods”. This is a name match, not hardware authentication. It shows a single device percentage only when BlueZ publishes one. Separate earbud and case batteries, automatic switching and noise control are not implemented.
+- **Local Profiles** — The supplied inventory seeds editable profiles. **Add Device** saves a label on this computer. Profiles are never matched to hardware by name. Overview prioritizes up to three live connections and otherwise shows profiles. Deleting a profile leaves system pairing alone.
+
+## Sharing with Safari
+
+For one link, use **Safari → Link QR** and scan it with the iPhone camera. This opens the phone’s default browser and works without a sharing session.
+
+For two-way sharing, join the same trusted Wi-Fi network on both devices. Orchard needs a private IPv4 address reachable from the phone. No Mac, Apple account, USB connection or iOS app is required.
+
+1. Choose **Connect**, select your laptop’s network address, then **Start Sharing**. Open the QR code in Safari. Keep the code private.
+2. Orchard uses a new self-signed HTTPS certificate for each session. If Safari shows a warning, compare the exact address and SHA-256 certificate fingerprint with Orchard. Stop if either differs or you cannot verify them.
+3. Compare the six digits on both screens. Click **Approve Connection** on Linux only if they match. Keep the Safari page available during transfers.
+
+- **Safari** — Use **Send to Safari**, then tap the link on the phone to open a tab. To send tabs back, copy one URL or use **Copy Links** on a Safari tab group. Paste into the phone page and tap **Send Tabs**. Orchard keeps the latest 40 distinct HTTP or HTTPS links in each direction. Click **Open** in Orchard to open one in your Linux browser.
+- **Clipboard** — Paste or type plain text and send it. Use **Copy** on the receiving device. Each side holds the latest message up to 64 KiB. Tabs and clipboard contents are shared manually.
+- **File Sharing** — Drop or choose files, click **Send Files**, then tap a download in Safari. Orchard shares a temporary copy. Sending again replaces the downloads. **Clear** removes the selection and revokes the current links. On the phone, select files and tap **Send Files**, then use **Save As…** in Orchard with a new filename. The limit is 20 files and 256 MiB per outgoing Linux batch or per session from the phone.
+
+Close the Connect dialog with × or Escape to keep sharing in the background while Orchard is open.
+
+**Save received files before ending the session.** Sharing expires 15 minutes after it starts. **Sharing on → Stop Sharing** or quitting Orchard closes the listener and clears the session inbox and temporary transfers. Saved copies remain. If you lose the paired tab, stop and start a new session. Each QR invite works once.
+
+## Notes and storage
+
+Notes saves one plain-text draft when you press Save Note. The iCloud link opens Apple Notes in your browser.
+
+Data is stored in `$XDG_DATA_HOME/orchard` (normally `~/.local/share/orchard`). If a profile file or note is unreadable, Orchard disables edits for the affected data. Repair or restore the file and reopen the app.
+
+## Development
+
+Use stable Rust, GTK 4.20 or newer, pkg-config and SVG support. Arch build dependencies include base-devel, cmake, gtk4, pkgconf and librsvg. USB uses libimobiledevice, usbmuxd and coreutils. Bluetooth requires BlueZ and the system D-Bus. No bluetoothctl executable is needed.
+
+Run `cargo test --locked`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo run --locked`. Run `sh install.sh` for a release build and user-level desktop entry. No root access is required to build or run Orchard.
+
+Artwork and styles are embedded. The font stack requests SF Pro Display, Inter Display, then the system sans-serif. No Apple fonts are distributed.

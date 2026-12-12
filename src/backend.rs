@@ -1,7 +1,23 @@
 use crate::{bluetooth, usb};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Kind {
+    IPhone,
+    AirPods,
+}
+
+impl Kind {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::IPhone => "iPhone",
+            Self::AirPods => "AirPods",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Device {
+    pub kind: Kind,
     pub name: String,
     pub model: String,
     pub os: Option<String>,
@@ -31,16 +47,10 @@ impl Source {
             Self::Bluetooth => "Bluetooth",
         }
     }
-    pub fn kind(self) -> &'static str {
-        match self {
-            Self::Usb => "iPhone",
-            Self::Bluetooth => "AirPods",
-        }
-    }
     pub fn idle(self) -> &'static str {
         match self {
             Self::Usb => "No iPhone connected via USB.",
-            Self::Bluetooth => "No AirPods connected.",
+            Self::Bluetooth => "No iPhone or AirPods connected via Bluetooth.",
         }
     }
 }
@@ -97,6 +107,7 @@ mod tests {
     #[test]
     fn missing_telemetry_is_not_zero() {
         let mut d = Device {
+            kind: Kind::IPhone,
             name: "iPhone".into(),
             model: "iPhone".into(),
             os: None,

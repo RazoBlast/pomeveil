@@ -1,5 +1,5 @@
 use crate::{
-    backend::{Device, Scan, Source},
+    backend::{Device, Kind, Scan, Source},
     ui::*,
 };
 use gtk::{Align, Box as Row, gio, glib, prelude::*};
@@ -119,9 +119,9 @@ impl Monitor {
                 Some(Ok(found)) => {
                     for device in found {
                         self.devices.append(&line(source, device));
-                        if source == Source::Bluetooth {
+                        if device.kind == Kind::AirPods {
                             self.airpods.append(&line(source, device));
-                        } else {
+                        } else if source == Source::Usb {
                             self.phones
                                 .append(&phone_row(&device.model, device.os.as_deref()));
                         }
@@ -138,20 +138,29 @@ impl Monitor {
             }
             let status = row(12);
             status.add_css_class("item");
-            status.append(&art(source.kind(), 42));
+            match source {
+                Source::Usb => status.append(&art("iPhone", 42)),
+                Source::Bluetooth => status.append(&icon("My Devices", 32)),
+            }
             let detail = col(3);
             detail.append(&label(source.label(), "card-title"));
             detail.append(&copy(note));
             status.append(&detail);
             self.devices.append(&status);
-            if source == Source::Bluetooth {
-                let intro = panel();
-                intro.append(&art("AirPods", 105));
-                let l = copy(note);
-                l.set_halign(Align::Center);
-                intro.append(&l);
-                self.airpods.append(&intro);
-            }
+        }
+        if self.airpods.first_child().is_none() {
+            let result = self.bluetooth.last.borrow();
+            let note = match result.as_ref() {
+                None => "Checking connection…",
+                Some(Err(problem)) => problem.as_str(),
+                Some(Ok(_)) => "No AirPods connected.",
+            };
+            let intro = panel();
+            intro.append(&art("AirPods", 105));
+            let l = copy(note);
+            l.set_halign(Align::Center);
+            intro.append(&l);
+            self.airpods.append(&intro);
         }
         let status = if count > 0 {
             format!("{count} connected")
@@ -177,7 +186,7 @@ impl Monitor {
 fn line(source: Source, device: &Device) -> Row {
     let item = row(14);
     item.add_css_class("item");
-    item.append(&art(model_art(source.kind(), &device.model), 54));
+    item.append(&art(model_art(device.kind.label(), &device.model), 54));
     let detail = col(3);
     detail.set_hexpand(true);
     let title = label(&device.name, "card-title");
@@ -205,22 +214,22 @@ fn live_card(source: Source, device: &Device) -> gtk::Button {
         None => format!("{} · —", source.label()),
     };
     let card = device_card(
-        model_art(source.kind(), &device.model),
+        model_art(device.kind.label(), &device.model),
         &device.name,
         &text,
         true,
     );
     card.set_tooltip_text(Some(&format!("{} · {}", device.name, device.level())));
+    let destination = match device.kind {
+        Kind::IPhone => "My Devices",
+        Kind::AirPods => "AirPods",
+    };
     card.connect_clicked(move |b| {
         if let Some(stack) = b
             .ancestor(gtk::Stack::static_type())
             .and_downcast::<gtk::Stack>()
         {
-            stack.set_visible_child_name(if source == Source::Bluetooth {
-                "AirPods"
-            } else {
-                "My Devices"
-            });
+            stack.set_visible_child_name(destination);
         }
     });
     card

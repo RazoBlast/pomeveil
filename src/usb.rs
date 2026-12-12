@@ -267,6 +267,7 @@ fn device(info: &str, battery: &str, fallback_model: Option<&str>) -> Device {
         (None, None) => None,
     };
     Device {
+        kind: crate::backend::Kind::IPhone,
         name: field(info, "DeviceName")
             .unwrap_or(model)
             .chars()

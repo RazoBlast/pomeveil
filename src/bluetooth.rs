@@ -1,4 +1,5 @@
 use super::{Device, Scan};
+use crate::backend::Kind;
 use gtk::{
     gio,
     glib::{Variant, variant::ObjectPath},
@@ -55,11 +56,22 @@ fn parse(reply: &Variant) -> Scan {
                 .iter()
                 .any(|prefix| path.as_str().starts_with(prefix))
         })
-        .filter_map(|(_, ifaces)| airpods(ifaces))
+        .filter_map(|(_, ifaces)| connected_device(ifaces))
         .collect())
 }
 
-fn airpods(ifaces: &Interfaces) -> Option<Device> {
+fn phone_class(props: &Properties) -> Option<bool> {
+    let major = props
+        .get("Class")
+        .and_then(Variant::get::<u32>)
+        .map(|class| (class >> 8) & 0x1f);
+    match major {
+        Some(0 | 0x1f) | None => props.get("Icon")?.str().map(|icon| icon == "phone"),
+        Some(class) => Some(class == 0x02),
+    }
+}
+
+fn connected_device(ifaces: &Interfaces) -> Option<Device> {
     let props = ifaces.get("org.bluez.Device1")?;
     if !props.get("Connected")?.get::<bool>()? {
         return None;
@@ -69,20 +81,36 @@ fn airpods(ifaces: &Interfaces) -> Option<Device> {
         .filter_map(|key| props.get(key)?.str())
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let model = names
-        .clone()
-        .find(|s| s.to_ascii_lowercase().contains("airpods"))?;
+    let named = |needle: &str| {
+        names
+            .clone()
+            .any(|s| s.to_ascii_lowercase().contains(needle))
+    };
+    let apple = props.get("Modalias").and_then(Variant::str).map(|id| {
+        let id = id.to_ascii_lowercase();
+        id.starts_with("bluetooth:v004cp") || id.starts_with("usb:v05acp")
+    });
+    let phone = phone_class(props);
+    let kind = if apple == Some(true) && phone == Some(true) {
+        Kind::IPhone
+    } else if named("airpods") {
+        Kind::AirPods
+    } else if named("iphone") && apple != Some(false) && phone != Some(false) {
+        Kind::IPhone
+    } else {
+        return None;
+    };
     let name = names
-        .next()
-        .filter(|s| !s.eq_ignore_ascii_case("unknown"))
-        .unwrap_or(model);
+        .find(|s| !s.eq_ignore_ascii_case("unknown"))
+        .unwrap_or(kind.label());
     let battery = ifaces
         .get("org.bluez.Battery1")
         .and_then(|p| p.get("Percentage"))
         .and_then(Variant::get::<u8>);
     Some(Device {
         name: name.chars().filter(|c| !c.is_control()).take(80).collect(),
-        model: "AirPods".into(),
+        model: kind.label().into(),
+        kind,
         os: None,
         battery: battery.filter(|p| *p <= 100),
         charging: None,
@@ -133,6 +161,57 @@ mod tests {
         assert_eq!(devices[1].battery, None);
         assert_eq!(devices[1].name, "Headphones");
     }
+    #[test]
+    fn renamed_apple_phone_alongside_airpods() {
+        let mut data = fixture(true);
+        add(&mut data, 1, "Pocket", true, Some(60));
+        add(&mut data, 2, "AirPods Pro", true, Some(33));
+        let phone = data
+            .get_mut(&ObjectPath::try_from("/org/bluez/hci0/dev_1").unwrap())
+            .unwrap()
+            .get_mut("org.bluez.Device1")
+            .unwrap();
+        phone.insert("Alias".into(), "Pocket".to_variant());
+        phone.insert("Modalias".into(), "bluetooth:v004Cp761Cd1B00".to_variant());
+        phone.insert("Class".into(), 0x7a020cu32.to_variant());
+        let devices = parse(&(data,).to_variant()).unwrap();
+        assert_eq!(devices.len(), 2);
+        assert_eq!(devices[0].kind, Kind::IPhone);
+        assert_eq!(devices[0].name, "Pocket");
+        assert_eq!(devices[0].battery, Some(60));
+        assert_eq!(devices[0].os, None);
+        assert_eq!(devices[1].kind, Kind::AirPods);
+    }
+
+    #[test]
+    fn phone_identification_respects_device_metadata_and_connection() {
+        let mut props = Properties::from([
+            ("Connected".into(), true.to_variant()),
+            ("Name".into(), "iPhone".to_variant()),
+        ]);
+        let detect = |props: &Properties| {
+            connected_device(&Interfaces::from([(
+                "org.bluez.Device1".into(),
+                props.clone(),
+            )]))
+        };
+        let phone = detect(&props).unwrap();
+        assert_eq!(phone.kind, Kind::IPhone);
+        assert_eq!(phone.battery, None);
+        props.insert("Icon".into(), "phone".to_variant());
+        props.insert("Modalias".into(), "bluetooth:v1234p0001d0100".to_variant());
+        assert!(detect(&props).is_none());
+        props.insert("Name".into(), "Pocket".to_variant());
+        props.insert("Modalias".into(), "usb:v05ACp0001d0100".to_variant());
+        assert_eq!(detect(&props).unwrap().kind, Kind::IPhone);
+        props.insert("Icon".into(), "computer".to_variant());
+        assert!(detect(&props).is_none());
+        props.insert("Icon".into(), "phone".to_variant());
+        props.insert("Paired".into(), true.to_variant());
+        props.insert("Connected".into(), false.to_variant());
+        assert!(detect(&props).is_none());
+    }
+
     #[test]
     fn distinguish_idle_disabled_and_invalid_data() {
         assert_eq!(parse(&(fixture(true),).to_variant()), Ok(vec![]));

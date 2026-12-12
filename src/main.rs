@@ -350,13 +350,10 @@ fn build(app: &gtk::Application) {
             "AirPods" => tools::airpods(&devices),
             "My Devices" => {
                 let p = page();
+                p.append(&devices.gallery());
                 p.append(&devices.monitor.header());
                 p.append(&devices.monitor.devices);
                 p.append(&devices.compatibility());
-                let line = section("Local Profiles");
-                line.append(&devices.add());
-                p.append(&line);
-                p.append(&devices.list);
                 p
             }
             "File Sharing" => tools::files(&win, &sharing),
@@ -369,7 +366,7 @@ fn build(app: &gtk::Application) {
     stack.connect_visible_child_name_notify(move |s| {
         if let Some(name) = s.visible_child_name() {
             title.set_text(&name);
-            title.set_visible(name != "Overview");
+            title.set_visible(name != "Overview" && name != "My Devices");
             if let Some(sc) = s.visible_child().and_downcast::<gtk::ScrolledWindow>() {
                 glib::idle_add_local_once(move || sc.vadjustment().set_value(0.));
             }

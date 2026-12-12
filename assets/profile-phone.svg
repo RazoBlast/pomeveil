@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 196" width="1440" height="392">
+<defs>
+<linearGradient id="edge"><stop stop-color="#171717"/><stop offset=".016" stop-color="#bbb"/><stop offset=".04" stop-color="#565656"/><stop offset=".28" stop-color="#999"/><stop offset=".55" stop-color="#454545"/><stop offset=".91" stop-color="#777"/><stop offset=".97" stop-color="#333"/><stop offset=".99" stop-color="#aaa"/><stop offset="1" stop-color="#242424"/></linearGradient>
+<linearGradient id="metal" x2="0" y2="1"><stop stop-color="#ddd"/><stop offset=".1" stop-color="#888"/><stop offset=".34" stop-color="#373737"/><stop offset=".8" stop-color="#111"/><stop offset="1" stop-color="#555"/></linearGradient>
+<linearGradient id="glass" x1="0" y1=".2" x2=".84" y2=".7"><stop stop-color="#aaa"/><stop offset=".32" stop-color="#252525"/><stop offset=".55" stop-color="#080808"/><stop offset=".75" stop-color="#777"/><stop offset="1" stop-color="#141414"/></linearGradient>
+<radialGradient id="lens"><stop stop-color="#666"/><stop offset=".24"/><stop offset=".66" stop-color="#111"/><stop offset=".85" stop-color="#555"/><stop offset="1" stop-color="#080808"/></radialGradient>
+<g id="camera"><path d="M-30 0v12a30 8 0 0 0 60 0V0" fill="url(#edge)"/><ellipse rx="30" ry="8" fill="url(#lens)" stroke="#999"/></g>
+</defs>
+<path d="M44 101L676 101V140Q676 155 646 155H74Q44 155 44 140Z" fill="url(#edge)" stroke="#aaa"/>
+<path d="M46 107H674V139Q674 151 645 151H75Q46 151 46 139Z" fill="url(#metal)" opacity=".58"/>
+<path d="M49 94L115 42Q122 37 142 37H578Q598 37 605 42L671 94Q687 111 647 111H73Q33 111 49 94Z" fill="url(#glass)" stroke="#aaa" stroke-width="2"/>
+<path d="M61 92L120 44Q125 39 143 39H577Q595 39 600 44L659 92Q672 106 643 106H77Q48 106 61 92Z" fill="url(#metal)" stroke="#111" stroke-width="3"/>
+<path d="M75 81L112 42Q119 37 134 37H221Q238 37 237 45L224 83Q222 92 200 92H94Q70 92 75 81" fill="url(#edge)" stroke="#555"/>
+<use href="#camera" x="143" y="32"/><use href="#camera" x="116" y="63"/>
+<ellipse cx="191" cy="57" rx="10" ry="4" fill="#eee"/>
+<g fill="url(#metal)" stroke="#222"><rect x="126" y="124" width="32" height="12" rx="6"/><rect x="184" y="124" width="56" height="12" rx="6"/><rect x="252" y="124" width="56" height="12" rx="6"/></g>
+<path d="M97 111V155M623 111V155" stroke="#222" stroke-width="4"/>
+</svg>

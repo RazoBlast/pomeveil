@@ -134,3 +134,30 @@
 
 .splash-name {font-size:38px;font-weight:720;letter-spacing:-1.4px;}
 .splash-intro {animation:arrive 430ms ease-out;}
+
+.gallery-title {font-size:46px;letter-spacing:-1.8px;font-weight:720;}
+.orchard .profile-pick {padding:4px 6px 10px;border-radius:12px;}
+.profile-pick:hover {background:var(--soft);}
+.profile-caption {font-size:12px;font-weight:500;color:var(--sub);}
+.current .profile-caption {font-weight:700;color:var(--ink);}
+.orchard .profile-pick.current {background:var(--soft);}
+.feature {background:radial-gradient(ellipse at 50% 68%,#222,#000 70%);color:white;padding:24px 30px 14px;border-radius:26px;box-shadow:inset 0 0 0 1px #292929;}
+.feature-name {font-size:32px;letter-spacing:-1px;font-weight:670;}
+.feature-note {font-size:16px;color:#ccc;}
+.orchard .feature .primary,.orchard .feature-edit {padding:9px 16px;border-radius:22px;font-size:14px;font-weight:600;}
+.orchard .feature .primary {background:white;color:black;}
+.orchard .feature .primary .symbol {filter:none;}
+.orchard .feature-edit {border:1px solid #aaa;color:white;}
+.orchard .feature-edit:hover {background:#333;}
+.orchard .feature .primary:hover {background:#ddd;}
+.stage {min-height:190px;}
+.backdrop {font-size:125px;letter-spacing:-5px;font-weight:780;color:#898989;text-shadow:0 -1px 1px #fff,0 2px 18px rgba(255,255,255,.18);padding-bottom:55px;}
+.side-phone {margin:74px 12px 0;}
+.orchard .connection-note {font-size:13px;line-height:1.15;}
+.narrow .backdrop {font-size:108px;letter-spacing:-5px;}
+.short .gallery-title {font-size:36px;}
+.narrow .feature {padding:18px;}
+.narrow .feature-name {font-size:25px;}
+
+.stage .art {margin-top:42px;}
+.orchard .feature .secondary {color:#ddd;}

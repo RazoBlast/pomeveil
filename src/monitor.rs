@@ -110,6 +110,7 @@ impl Monitor {
         clear(&self.airpods);
         clear(&self.phones);
         let mut count = 0;
+        let mut notices = Vec::new();
         for source in Source::ALL {
             let result = self.feed(source).last.borrow();
             let note = match result.as_ref() {
@@ -136,16 +137,26 @@ impl Monitor {
             if source == Source::Usb {
                 self.phones.append(&copy(note));
             }
-            let status = row(12);
+            let status = row(14);
             status.add_css_class("item");
             match source {
-                Source::Usb => status.append(&art("iPhone", 42)),
-                Source::Bluetooth => status.append(&icon("My Devices", 32)),
+                Source::Usb => status.append(&art("iPhone", 54)),
+                Source::Bluetooth => {
+                    let symbol = icon("My Devices", 28);
+                    symbol.set_size_request(54, 54);
+                    status.append(&symbol);
+                }
             }
-            let detail = col(3);
+            let detail = col(4);
+            detail.set_valign(Align::Center);
             detail.append(&label(source.label(), "card-title"));
-            detail.append(&copy(note));
+            let message = copy(note);
+            message.add_css_class("connection-note");
+            detail.append(&message);
             status.append(&detail);
+            notices.push(status);
+        }
+        for status in notices {
             self.devices.append(&status);
         }
         if self.airpods.first_child().is_none() {
@@ -187,7 +198,8 @@ fn line(source: Source, device: &Device) -> Row {
     let item = row(14);
     item.add_css_class("item");
     item.append(&art(model_art(device.kind.label(), &device.model), 54));
-    let detail = col(3);
+    let detail = col(4);
+    detail.set_valign(Align::Center);
     detail.set_hexpand(true);
     let title = label(&device.name, "card-title");
     title.set_ellipsize(gtk::pango::EllipsizeMode::End);

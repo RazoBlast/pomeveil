@@ -31,7 +31,8 @@ pub struct Devices {
     pub monitor: Rc<Monitor>,
     writable: bool,
     pub cards: Row,
-    pub list: Row,
+    strip: Row,
+    feature: Row,
     pub pods: Row,
     phones: Row,
     win: glib::WeakRef<gtk::ApplicationWindow>,
@@ -45,7 +46,8 @@ impl Devices {
         cards.set_homogeneous(true);
         let this = Rc::new(Self {
             cards,
-            list: col(10),
+            strip: row(5),
+            feature: col(4),
             pods: col(10),
             phones: col(6),
             win: win.downgrade(),
@@ -76,13 +78,106 @@ impl Devices {
         }
         area
     }
+    pub fn gallery(&self) -> Row {
+        let gallery = col(16);
+        gallery.append(&label("My Devices", "gallery-title"));
+        let scroll = gtk::ScrolledWindow::builder()
+            .vscrollbar_policy(gtk::PolicyType::Never)
+            .hscrollbar_policy(gtk::PolicyType::Automatic)
+            .child(&self.strip)
+            .build();
+        self.strip
+            .bind_property("visible", &scroll, "visible")
+            .sync_create()
+            .build();
+        gallery.append(&scroll);
+        self.feature.add_css_class("feature");
+        gallery.append(&self.feature);
+        gallery
+    }
+
+    fn select_profile(self: &Rc<Self>, index: usize) {
+        let entries = self.entries.borrow();
+        let Some((kind, name)) = entries.get(index) else {
+            return;
+        };
+        let mut next = self.strip.first_child();
+        let mut i = 0;
+        while let Some(tile) = next {
+            if index == i {
+                tile.add_css_class("current");
+            } else {
+                tile.remove_css_class("current");
+            }
+            next = tile.next_sibling();
+            i += 1;
+        }
+        clear(&self.feature);
+        let top = row(10);
+        let heading = col(3);
+        heading.set_hexpand(true);
+        let title = label(name, "feature-name");
+        title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        title.set_tooltip_text(Some(name));
+        heading.append(&title);
+        heading.append(&label("Local profile", "feature-note"));
+        top.append(&heading);
+        let edit = action("Edit Profile", "feature-edit");
+        edit.set_valign(gtk::Align::Start);
+        self.bind(&edit, index);
+        top.append(&edit);
+        let add = self.add();
+        add.set_valign(gtk::Align::Start);
+        top.append(&add);
+        self.feature.append(&top);
+        let stage = gtk::Overlay::new();
+        stage.set_overflow(gtk::Overflow::Hidden);
+        stage.add_css_class("stage");
+        let word = label(kind, "backdrop");
+        word.set_xalign(0.5);
+        word.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        stage.set_child(Some(&word));
+        let shape = model_art(kind, name);
+        if shape == "iPhone" && !name.to_lowercase().contains("pro") {
+            let bytes = glib::Bytes::from_static(include_bytes!("../assets/profile-phone.svg"));
+            let stream = gtk::gio::MemoryInputStream::from_bytes(&bytes);
+            if let Ok(pixbuf) =
+                gtk::gdk_pixbuf::Pixbuf::from_stream(&stream, gtk::gio::Cancellable::NONE)
+            {
+                let format = if pixbuf.has_alpha() {
+                    gtk::gdk::MemoryFormat::R8g8b8a8
+                } else {
+                    gtk::gdk::MemoryFormat::R8g8b8
+                };
+                let texture = gtk::gdk::MemoryTexture::new(
+                    pixbuf.width(),
+                    pixbuf.height(),
+                    format,
+                    &pixbuf.read_pixel_bytes(),
+                    pixbuf.rowstride() as usize,
+                );
+                let image = gtk::Picture::for_paintable(&texture);
+                image.add_css_class("side-phone");
+                stage.add_overlay(&image);
+            } else {
+                stage.add_overlay(&art(shape, 150));
+            }
+        } else {
+            stage.add_overlay(&art(shape, 150));
+        }
+        self.feature.append(&stage);
+    }
+
     fn refresh(self: &Rc<Self>) {
         clear(&self.cards);
-        clear(&self.list);
+        self.strip
+            .set_visible(self.writable && !self.entries.borrow().is_empty());
+        clear(&self.strip);
+        clear(&self.feature);
         clear(&self.pods);
         clear(&self.phones);
         if !self.writable {
-            for group in [&self.list, &self.cards, &self.pods] {
+            for group in [&self.feature, &self.cards, &self.pods] {
                 group.append(&copy(
                     "Couldn’t read the device profiles. Editing is disabled to protect your data.",
                 ));
@@ -97,7 +192,22 @@ impl Devices {
                 self.bind(&card, i);
                 self.cards.append(&card);
             }
-            self.line(&self.list, kind, name, i);
+            let tile = col(4);
+            tile.append(&art(model_art(kind, name), 60));
+            let caption = label(name, "profile-caption");
+            caption.set_xalign(0.5);
+            caption.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            caption.set_max_width_chars(17);
+            tile.append(&caption);
+            let pick = button("profile-pick", &tile);
+            pick.set_tooltip_text(Some(name));
+            let weak = Rc::downgrade(self);
+            pick.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.select_profile(i);
+                }
+            });
+            self.strip.append(&pick);
             if kind == "iPhone" {
                 self.phones.append(&crate::monitor::phone_row(name, None));
             }
@@ -110,7 +220,11 @@ impl Devices {
         }
         if entries.is_empty() {
             self.cards.append(&copy("Add a device to see it here."));
-            self.list.append(&copy("No saved devices."));
+            self.feature
+                .append(&label("No saved devices", "feature-name"));
+            self.feature.append(&self.add());
+        } else {
+            self.select_profile(0);
         }
         if self.pods.first_child().is_none() {
             self.pods.append(&copy("No AirPods profiles saved."))
@@ -260,6 +374,11 @@ impl Devices {
                 }
                 this.entries.replace(data);
                 this.refresh();
+                if response == gtk::ResponseType::Accept
+                    && let Some(i) = index
+                {
+                    this.select_profile(i);
+                }
                 d.close()
             });
         }

@@ -1,5 +1,6 @@
 use super::{Device, Scan};
 use crate::backend::Kind;
+use gtk::glib::variant::ToVariant;
 use gtk::{
     gio,
     glib::{Variant, variant::ObjectPath},
@@ -10,6 +11,9 @@ type Properties = BTreeMap<String, Variant>;
 type Interfaces = BTreeMap<String, Properties>;
 type Objects = BTreeMap<ObjectPath, Interfaces>;
 const ANCS_UUID: &str = "7905f431-b5ce-4e99-a40f-4b1e122d00d0";
+const BATTERY_SERVICE: &str = "0000180f-0000-1000-8000-00805f9b34fb";
+const BATTERY_LEVEL: &str = "00002a19-0000-1000-8000-00805f9b34fb";
+const CHARACTERISTIC: &str = "org.bluez.GattCharacteristic1";
 const REPLY: &str = "(a{oa{sa{sv}}})";
 
 pub fn scan() -> Scan {
@@ -28,10 +32,52 @@ pub fn scan() -> Scan {
             gio::Cancellable::NONE,
         )
         .map_err(|_| "BlueZ is unavailable. Check the Bluetooth service.")?;
-    parse(&response)
+    parse_with_battery(&response, |path| {
+        let reply = bus
+            .call_sync(
+                Some("org.bluez"),
+                path,
+                CHARACTERISTIC,
+                "ReadValue",
+                Some(&(Properties::new(),).to_variant()),
+                Some(gtk::glib::VariantTy::new("(ay)").unwrap()),
+                gio::DBusCallFlags::NO_AUTO_START,
+                2000,
+                gio::Cancellable::NONE,
+            )
+            .ok()?;
+        let (bytes,) = reply.get::<(Vec<u8>,)>()?;
+        match bytes.as_slice() {
+            [level @ 0..=100] => Some(*level),
+            _ => None,
+        }
+    })
 }
 
-fn parse(reply: &Variant) -> Scan {
+fn battery_path<'a>(objects: &'a Objects, phone: &ObjectPath) -> Option<&'a str> {
+    objects.iter().find_map(|(path, interfaces)| {
+        let ch = interfaces.get(CHARACTERISTIC)?;
+        if !ch.get("UUID")?.str()?.eq_ignore_ascii_case(BATTERY_LEVEL)
+            || !ch
+                .get("Flags")?
+                .get::<Vec<String>>()?
+                .iter()
+                .any(|f| f == "read")
+        {
+            return None;
+        }
+        let service = ch.get("Service")?.get::<ObjectPath>()?;
+        let props = objects.get(&service)?.get("org.bluez.GattService1")?;
+        (props.get("Device")?.str()? == phone.as_str()
+            && props
+                .get("UUID")?
+                .str()?
+                .eq_ignore_ascii_case(BATTERY_SERVICE))
+        .then_some(path.as_str())
+    })
+}
+
+fn parse_with_battery(reply: &Variant, mut read: impl FnMut(&str) -> Option<u8>) -> Scan {
     if reply.type_().as_str() != REPLY {
         return Err("Unexpected Bluetooth reply.".into());
     }
@@ -57,7 +103,20 @@ fn parse(reply: &Variant) -> Scan {
                 .iter()
                 .any(|prefix| path.as_str().starts_with(prefix))
         })
-        .filter_map(|(_, ifaces)| connected_device(ifaces))
+        .filter_map(|(path, ifaces)| {
+            let mut device = connected_device(ifaces)?;
+            if device.kind == Kind::IPhone
+                && device.battery.is_none()
+                && ifaces["org.bluez.Device1"]
+                    .get("Bonded")
+                    .and_then(Variant::get::<bool>)
+                    == Some(true)
+                && let Some(ch) = battery_path(&objects, path)
+            {
+                device.battery = read(ch);
+            }
+            Some(device)
+        })
         .collect())
 }
 
@@ -132,7 +191,9 @@ fn connected_device(ifaces: &Interfaces) -> Option<Device> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gtk::glib::variant::ToVariant;
+    fn parse(reply: &Variant) -> Scan {
+        parse_with_battery(reply, |_| panic!("unexpected battery read"))
+    }
     fn fixture(powered: bool) -> Objects {
         BTreeMap::from([(
             ObjectPath::try_from("/org/bluez/hci0").unwrap(),
@@ -160,6 +221,60 @@ mod tests {
         }
         objects.insert(path, interfaces);
     }
+    #[test]
+    fn battery_fallback_is_scoped_to_the_bonded_phone() {
+        let mut data = fixture(true);
+        add(&mut data, 1, "iPhone", true, None);
+        add(&mut data, 2, "iPhone", true, Some(0));
+        add(&mut data, 3, "iPhone", true, None);
+        for n in 1..=3 {
+            let path = format!("/org/bluez/hci0/dev_{n}");
+            let phone = ObjectPath::try_from(path.clone()).unwrap();
+            let service = ObjectPath::try_from(format!("{path}/service0010")).unwrap();
+            let level = ObjectPath::try_from(format!("{path}/service0010/char0011")).unwrap();
+            data.get_mut(&phone)
+                .unwrap()
+                .get_mut("org.bluez.Device1")
+                .unwrap()
+                .insert("Bonded".into(), (n != 3).to_variant());
+            data.insert(
+                service.clone(),
+                Interfaces::from([(
+                    "org.bluez.GattService1".into(),
+                    Properties::from([
+                        ("UUID".into(), BATTERY_SERVICE.to_variant()),
+                        ("Device".into(), phone.to_variant()),
+                    ]),
+                )]),
+            );
+            data.insert(
+                level,
+                Interfaces::from([(
+                    CHARACTERISTIC.into(),
+                    Properties::from([
+                        ("UUID".into(), BATTERY_LEVEL.to_variant()),
+                        ("Service".into(), service.to_variant()),
+                        ("Flags".into(), vec!["read", "notify"].to_variant()),
+                    ]),
+                )]),
+            );
+        }
+        let reply = (data,).to_variant();
+        let devices = parse_with_battery(&reply, |path| {
+            assert_eq!(path, "/org/bluez/hci0/dev_1/service0010/char0011");
+            Some(46)
+        })
+        .unwrap();
+        assert_eq!(
+            devices.iter().map(|d| d.battery).collect::<Vec<_>>(),
+            [Some(46), Some(0), None]
+        );
+        assert_eq!(
+            parse_with_battery(&reply, |_| None).unwrap()[0].battery,
+            None
+        );
+    }
+
     #[test]
     fn matching_alias_does_not_merge_separate_pairs() {
         let mut data = fixture(true);

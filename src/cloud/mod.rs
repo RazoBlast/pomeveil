@@ -1,10 +1,11 @@
+mod month;
 use crate::ui::*;
 use gtk::{gio, glib, prelude::*};
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
     io::Write,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     rc::Rc,
     time::Duration,
@@ -166,6 +167,7 @@ pub fn page_content() -> gtk::Box {
         )
     });
     fields.append(&help);
+    fields.append(&copy("Orchard will never ask you to provide your app-specific password in chat, by email, or to another person. Enter it only here."));
     fields.append(&copy("Two-way sync starts with a new local copy for each account. Later edits and deletions sync both ways. Your app-specific password stays in this session."));
     account.append(&fields);
     let controls = row(10);
@@ -188,6 +190,7 @@ pub fn page_content() -> gtk::Box {
     library.set_visible(false);
     let data = Rc::new(RefCell::new(Value::Null));
     let mut reports = vec![];
+    let details = col(14);
     for (name, key) in [("Calendar", "calendar"), ("Contacts", "contacts")] {
         let line = row(10);
         line.append(&icon(name, 22));
@@ -212,10 +215,12 @@ pub fn page_content() -> gtk::Box {
             }
         });
         line.append(&folder);
-        library.append(&line);
+        details.append(&line);
         reports.push((key, report));
     }
-    library.append(&copy("Use a vdir-compatible editor for local changes. Calendar shows the first date of each recurring series."));
+    details.append(&copy(
+        "Use a vdir-compatible editor for local changes. Search shows one result per file.",
+    ));
     let bar = row(12);
     let choice = gtk::DropDown::from_strings(&["Calendar", "Contacts"]);
     bar.append(&choice);
@@ -224,14 +229,74 @@ pub fn page_content() -> gtk::Box {
     search.set_placeholder_text(Some("Search local items"));
     bar.append(&search);
     library.append(&bar);
+    let calendar = month::Month::new();
+    library.append(&calendar.widget);
     let body = col(14);
     library.append(&body);
     let more = action("Show more", "soft");
     library.append(&more);
-    page.append(&library);
+    library.append(&details);
+    page.prepend(&library);
+    let local = action("View saved calendar", "soft");
+    local.set_halign(gtk::Align::Start);
+    fields.prepend(&local);
+    let cache = crate::path("icloud");
+    let saved: Vec<_> = std::fs::read_dir(&cache)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|dir| {
+            !dir.is_symlink()
+                && dir.join("calendar").is_dir()
+                && dir
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+        })
+        .collect();
+    local.set_visible(!saved.is_empty());
+    {
+        let email = email.clone();
+        let state = state.clone();
+        let calendar = calendar.clone();
+        let library = library.clone();
+        let details = details.clone();
+        let bar = bar.clone();
+        let body = body.clone();
+        let more = more.clone();
+        let disconnect = disconnect.clone();
+        local.connect_clicked(move |_| {
+            let address = email.text().trim().to_lowercase();
+            let root = if saved.len() == 1 && address.is_empty() {
+                saved[0].clone()
+            } else {
+                cache.join(
+                    glib::compute_checksum_for_string(glib::ChecksumType::Sha256, &address)
+                        .unwrap_or_default()
+                        .as_str(),
+                )
+            };
+            state.set_visible(true);
+            if !saved.contains(&root) {
+                state.set_text("Enter the email for a previously synced calendar.");
+                return;
+            }
+            state.set_text("Viewing the saved calendar. Connect to refresh it.");
+            calendar.set_root(Some(root));
+            library.set_visible(true);
+            calendar.widget.set_visible(true);
+            details.set_visible(false);
+            bar.set_visible(false);
+            body.set_visible(false);
+            more.set_visible(false);
+            disconnect.set_visible(true);
+        });
+    }
     let limit = Rc::new(Cell::new(40));
     let draw = {
         let data = data.clone();
+        let calendar = calendar.clone();
         let body = body.clone();
         let limit = limit.clone();
         let search = search.downgrade();
@@ -241,6 +306,14 @@ pub fn page_content() -> gtk::Box {
             if let (Some(c), Some(q), Some(m)) =
                 (choice.upgrade(), search.upgrade(), more.upgrade())
             {
+                let show_month = c.selected() == 0 && q.text().trim().is_empty();
+                calendar.widget.set_visible(show_month);
+                body.set_visible(!show_month);
+                if show_month {
+                    clear(&body);
+                    m.set_visible(false);
+                    return;
+                }
                 list(
                     &data.borrow(),
                     c.selected(),
@@ -299,7 +372,9 @@ pub fn page_content() -> gtk::Box {
         let go = go.downgrade();
         let timer = timer.clone();
         let email = email.clone();
+        let calendar = calendar.clone();
         disconnect.connect_clicked(move |btn| {
+            calendar.set_root(None);
             timer.set(None);
             auto.set_active(false);
             password.set_text("");
@@ -341,6 +416,9 @@ pub fn page_content() -> gtk::Box {
         let data = data.clone();
         let library = library.clone();
         let draw = draw.clone();
+        let calendar = calendar.clone();
+        let details = details.clone();
+        let bar = bar.clone();
         glib::spawn_future_local(async move {
             let result = gio::spawn_blocking(move || sync(&user, &secret)).await;
             spin.stop();
@@ -376,6 +454,18 @@ pub fn page_content() -> gtk::Box {
                     }
                     disconnect.set_visible(true);
                     library.set_visible(true);
+                    details.set_visible(true);
+                    bar.set_visible(true);
+                    let available = matches!(
+                        snapshot["calendar"]["status"].as_str(),
+                        Some("ok" | "conflict" | "duplicate" | "empty" | "none")
+                    );
+                    calendar.set_root(
+                        snapshot["root"]
+                            .as_str()
+                            .filter(|_| available)
+                            .map(PathBuf::from),
+                    );
                     *data.borrow_mut() = snapshot;
                     draw();
                 }
@@ -408,8 +498,9 @@ mod tests {
     #[ignore = "needs Wayland"]
     fn cloud_ui() {
         gtk::init().unwrap();
+        month::check_grid();
         let page = page_content();
-        let panel = page.first_child().unwrap();
+        let panel = page.last_child().unwrap();
         let controls = panel
             .first_child()
             .unwrap()

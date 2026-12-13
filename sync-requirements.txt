@@ -1,3 +1,4 @@
 vdirsyncer==0.21.0
 icalendar==7.3.3
 vobject==0.9.12
+recurring-ical-events==3.10.3

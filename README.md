@@ -69,4 +69,6 @@ Use stable Rust, GTK 4.20 or newer, pkg-config and SVG support. Arch build depen
 
 Run `cargo test --locked`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo run --locked`. Run `sh install.sh` for a release build and user-level desktop entry. No root access is required to build or run Orchard.
 
-Artwork and styles are embedded. The font stack requests SF Pro Display, Inter Display, then the system sans-serif. No Apple fonts are distributed.
+**Settings → Appearance → Reduce transparency** switches back to solid surfaces. The compositor supplies any blur behind translucent windows.
+
+Run `sh fetch-products.sh` before a manual build to cache the product photos in `.apple-art`. The installer does this automatically. The fixed list in [assets/apple-products.txt](assets/apple-products.txt) uses Apple’s [iPhone](https://www.apple.com/iphone/compare/), [Mac](https://www.apple.com/mac/compare/) and [AirPods](https://www.apple.com/airpods/compare/) comparison pages and the [iPhone identification guide](https://support.apple.com/en-us/108044). Downloads use curl and SHA-256 checks. Apple supplies the photos. They are excluded from Git. The build embeds available photos, and Orchard displays them in monochrome. No network requests for artwork are made at runtime. Without matching artwork, Orchard uses its local illustrations. The font stack requests SF Pro Display, Inter Display, then the system sans-serif. No Apple fonts are distributed.

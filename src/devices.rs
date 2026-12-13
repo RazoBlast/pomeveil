@@ -137,34 +137,10 @@ impl Devices {
         word.set_xalign(0.5);
         word.set_ellipsize(gtk::pango::EllipsizeMode::End);
         stage.set_child(Some(&word));
-        let shape = model_art(kind, name);
-        if shape == "iPhone" && !name.to_lowercase().contains("pro") {
-            let bytes = glib::Bytes::from_static(include_bytes!("../assets/profile-phone.svg"));
-            let stream = gtk::gio::MemoryInputStream::from_bytes(&bytes);
-            if let Ok(pixbuf) =
-                gtk::gdk_pixbuf::Pixbuf::from_stream(&stream, gtk::gio::Cancellable::NONE)
-            {
-                let format = if pixbuf.has_alpha() {
-                    gtk::gdk::MemoryFormat::R8g8b8a8
-                } else {
-                    gtk::gdk::MemoryFormat::R8g8b8
-                };
-                let texture = gtk::gdk::MemoryTexture::new(
-                    pixbuf.width(),
-                    pixbuf.height(),
-                    format,
-                    &pixbuf.read_pixel_bytes(),
-                    pixbuf.rowstride() as usize,
-                );
-                let image = gtk::Picture::for_paintable(&texture);
-                image.add_css_class("side-phone");
-                stage.add_overlay(&image);
-            } else {
-                stage.add_overlay(&art(shape, 150));
-            }
-        } else {
-            stage.add_overlay(&art(shape, 150));
-        }
+        let image = product_art(kind, name, 158);
+        image.set_halign(gtk::Align::Center);
+        image.set_valign(gtk::Align::End);
+        stage.add_overlay(&image);
         self.feature.append(&stage);
     }
 
@@ -187,13 +163,13 @@ impl Devices {
         let entries = self.entries.borrow();
         for (i, (kind, name)) in entries.iter().enumerate() {
             if i < 3 {
-                let card = device_card(model_art(kind, name), name, "Local profile", false);
+                let card = device_card(kind, name, name, "Local profile", false);
                 card.set_tooltip_text(Some(name));
                 self.bind(&card, i);
                 self.cards.append(&card);
             }
             let tile = col(4);
-            tile.append(&art(model_art(kind, name), 60));
+            tile.append(&product_art(kind, name, 60));
             let caption = label(name, "profile-caption");
             caption.set_xalign(0.5);
             caption.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -240,7 +216,7 @@ impl Devices {
     }
     fn line(self: &Rc<Self>, parent: &Row, kind: &str, name: &str, i: usize) {
         let r = row(14);
-        r.append(&art(model_art(kind, name), 46));
+        r.append(&product_art(kind, name, 46));
         let title = label(name, "card-title");
         title.set_hexpand(true);
         title.set_ellipsize(gtk::pango::EllipsizeMode::End);

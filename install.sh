@@ -3,6 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 python3 -m venv .sync-env
 .sync-env/bin/python -m pip install -r sync-requirements.txt
+sh fetch-products.sh
 cargo build --release --locked --target-dir target
 bin="$HOME/.local/bin"
 data="${XDG_DATA_HOME:-$HOME/.local/share}"

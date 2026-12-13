@@ -5,6 +5,7 @@ mod clipboard;
 mod cloud;
 mod devices;
 mod monitor;
+mod products;
 mod share;
 mod tools;
 mod tray;
@@ -233,7 +234,7 @@ fn startup(main: &Row) -> gtk::Widget {
     pages.upcast()
 }
 
-fn preferences() -> Row {
+fn preferences(win: &gtk::ApplicationWindow) -> Row {
     let p = page();
     let area = panel();
     area.append(&label("Appearance", "section"));
@@ -264,6 +265,29 @@ fn preferences() -> Row {
     });
     line.append(&s);
     area.append(&line);
+    let transparency = row(8);
+    let title = "Reduce transparency";
+    transparency.append(&label(title, "card-title"));
+    transparency.append(&spacer());
+    let reduce = gtk::Switch::new();
+    reduce.update_property(&[gtk::accessible::Property::Label(title)]);
+    reduce.set_active(!win.has_css_class("glass"));
+    let window = win.downgrade();
+    reduce.connect_active_notify(move |s| {
+        if let Some(win) = window.upgrade() {
+            if s.is_active() {
+                win.remove_css_class("glass");
+            } else {
+                win.add_css_class("glass");
+            }
+            save(
+                "transparency",
+                if s.is_active() { "reduced" } else { "full" },
+            );
+        }
+    });
+    transparency.append(&reduce);
+    area.append(&transparency);
     p.append(&area);
     p.append(&ancs::settings());
     let about = panel();
@@ -302,12 +326,16 @@ fn build(app: &gtk::Application, background: bool) {
         .default_height(758)
         .build();
     win.add_css_class("orchard");
+    if read("transparency").as_deref() != Some("reduced") {
+        win.add_css_class("glass");
+    }
     let blank = row(0);
     blank.set_visible(false);
     win.set_titlebar(Some(&blank));
     let main = col(0);
-    main.add_css_class("base");
-    win.set_child(Some(&startup(&main)));
+    let content = startup(&main);
+    content.add_css_class("base");
+    win.set_child(Some(&content));
     let bar = row(10);
     bar.add_css_class("bar");
     bar.append(&controls(&win));
@@ -367,7 +395,7 @@ fn build(app: &gtk::Application, background: bool) {
             "Notes" => tools::note(&win),
             "Safari" => tools::browser(&sharing),
             "iCloud" => cloud::page_content(),
-            _ => preferences(),
+            _ => preferences(&win),
         };
         stack.add_named(&scrolled(&content), Some(name));
     }

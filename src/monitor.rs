@@ -167,7 +167,7 @@ impl Monitor {
                 Some(Ok(_)) => "No AirPods connected.",
             };
             let intro = panel();
-            intro.append(&art("AirPods", 105));
+            intro.append(&product_art("AirPods", "AirPods Pro 3", 105));
             let l = copy(note);
             l.set_halign(Align::Center);
             intro.append(&l);
@@ -194,10 +194,20 @@ impl Monitor {
     }
 }
 
+fn artwork_name(device: &Device) -> &str {
+    if device.model == device.kind.label()
+        && crate::products::key(device.kind.label(), &device.name).is_some()
+    {
+        &device.name
+    } else {
+        &device.model
+    }
+}
+
 fn line(source: Source, device: &Device) -> Row {
     let item = row(14);
     item.add_css_class("item");
-    item.append(&art(model_art(device.kind.label(), &device.model), 54));
+    item.append(&product_art(device.kind.label(), artwork_name(device), 54));
     let detail = col(4);
     detail.set_valign(Align::Center);
     detail.set_hexpand(true);
@@ -226,7 +236,8 @@ fn live_card(source: Source, device: &Device) -> gtk::Button {
         None => format!("{} · —", source.label()),
     };
     let card = device_card(
-        model_art(device.kind.label(), &device.model),
+        device.kind.label(),
+        artwork_name(device),
         &device.name,
         &text,
         true,
@@ -249,7 +260,7 @@ fn live_card(source: Source, device: &Device) -> gtk::Button {
 
 pub fn phone_row(model: &str, version: Option<&str>) -> Row {
     let line = row(12);
-    line.append(&art(model_art("iPhone", model), 40));
+    line.append(&product_art("iPhone", model, 40));
     let name = label(model, "card-title");
     name.set_hexpand(true);
     name.set_ellipsize(gtk::pango::EllipsizeMode::End);

@@ -121,6 +121,18 @@ pub fn model_art<'a>(kind: &'a str, model: &str) -> &'a str {
         _ => "iPhone",
     }
 }
+pub fn product_art(kind: &str, model: &str, size: i32) -> gtk::Image {
+    if let Some(photo) = crate::products::key(kind, model).and_then(crate::products::texture) {
+        let image = gtk::Image::from_paintable(Some(&photo));
+        image.set_pixel_size(size);
+        image.add_css_class("art");
+        image.add_css_class("apple-photo");
+        image
+    } else {
+        art(model_art(kind, model), size)
+    }
+}
+
 pub fn art(kind: &str, size: i32) -> gtk::Image {
     let data: &[u8] = match kind {
         "compact" => include_bytes!("../assets/compact.svg"),
@@ -191,13 +203,16 @@ pub fn hero(add: &gtk::Button) -> gtk::Overlay {
     base.append(&left);
     base.append(&spacer());
     area.set_child(Some(&base));
-    let texture = gdk::Texture::from_bytes(&glib::Bytes::from_static(include_bytes!(
-        "../assets/devices.png"
-    )))
-    .unwrap();
-    let image = gtk::Picture::for_paintable(&texture);
+    let image: gtk::Widget = crate::products::lineup()
+        .map(|stage| stage.upcast())
+        .unwrap_or_else(|| {
+            let texture = gdk::Texture::from_bytes(&glib::Bytes::from_static(include_bytes!(
+                "../assets/devices.png"
+            )))
+            .unwrap();
+            gtk::Picture::for_paintable(&texture).upcast()
+        });
     image.add_css_class("product");
-    image.set_can_shrink(true);
     let wrap = row(0);
     let empty = spacer();
     empty.set_size_request(320, -1);
@@ -209,10 +224,10 @@ pub fn hero(add: &gtk::Button) -> gtk::Overlay {
     wrap.set_can_target(false);
     area
 }
-pub fn device_card(kind: &str, name: &str, text: &str, online: bool) -> gtk::Button {
+pub fn device_card(kind: &str, model: &str, name: &str, text: &str, online: bool) -> gtk::Button {
     let content = col(4);
     content.set_halign(Align::Center);
-    let image = art(kind, 84);
+    let image = product_art(kind, model, 84);
     image.add_css_class("device-art");
     content.append(&image);
     let title = label(name, "card-title");

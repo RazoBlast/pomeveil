@@ -163,7 +163,7 @@
 .orchard .feature .secondary {color:#ddd;}
 
 .month-heading {font-size:26px;font-weight:700;letter-spacing:-.8px;}
-.orchard .month-step {border-radius:19px;min-width:38px;min-height:38px;font-size:25px;background:var(--soft);}
+.orchard .month-step {border-radius:50%;min-width:40px;min-height:40px;background:var(--soft);}
 .weekday {font-size:12px;font-weight:600;color:var(--sub);margin:0 0 6px;}
 .orchard .day-cell {border-radius:13px;min-width:33px;min-height:46px;transition:background-color 140ms ease;}
 .orchard .day-cell:hover,.orchard .month-step:hover {background-color:var(--hover);}
@@ -175,3 +175,24 @@
 .appointment {border-left:3px solid var(--ink);padding:4px 10px;}
 .narrow .day-agenda {padding-left:10px;}
 .short .day-cell {min-height:39px;}
+
+.clip-book {border:1px solid var(--line);border-radius:20px;background:var(--bg);}
+.clip-rail {background:var(--surface);border-radius:19px 0 0 19px;border-right:1px solid var(--line);min-width:194px;padding:10px 14px 20px;}
+.clip-source {margin:14px 10px 2px;}
+.clip-source .action-name {font-weight:630;}
+.orchard .clip-preview {border-radius:13px;padding:14px;}
+.orchard .clip-preview:hover,.orchard .clip-tool:hover {background-color:var(--hover);}
+.orchard .clip-preview:checked {background-color:var(--ink);color:var(--bg);}
+.orchard .clip-preview:checked .muted {color:var(--bg);opacity:.72;}
+.clip-waiting,.clip-privacy {margin:0 10px;font-size:14px;}
+.clip-privacy {font-size:13px;}
+.clip-bar {padding:14px 20px 14px 30px;border-bottom:1px solid var(--line);}
+.orchard .clip-tool {padding:9px 12px;border-radius:20px;font-weight:550;}
+.orchard .clip-bar .primary {margin-left:4px;padding:9px 15px;}
+.orchard textview.clip-paper,.orchard textview.clip-paper:focus-within {border:none;padding:0;outline:none;border-radius:0;box-shadow:none;font-size:17px;}
+.clip-hint {margin:24px 30px;}
+.clip-prompt {font-size:26px;font-weight:700;color:var(--sub);letter-spacing:-.6px;}
+.clip-footer {padding:12px 30px 18px;}
+.narrow .clip-rail {min-width:150px;padding-left:8px;padding-right:8px;}
+.narrow .clip-bar {padding-left:14px;padding-right:14px;border-spacing:2px;}
+.narrow .clip-tool {padding-left:8px;padding-right:8px;}

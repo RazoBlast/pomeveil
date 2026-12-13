@@ -1,0 +1,325 @@
+use crate::{share::Sharing, ui::*};
+use gtk::{Align, Box as Row, gio, prelude::*};
+
+fn text(buffer: &gtk::TextBuffer) -> gtk::glib::GString {
+    buffer.text(&buffer.start_iter(), &buffer.end_iter(), false)
+}
+
+fn tool(name: &str, caption: &str, style: &str) -> gtk::Button {
+    let content = row(7);
+    content.set_halign(Align::Center);
+    content.append(&icon(name, 17));
+    content.append(&label(caption, "button-text"));
+    button(style, &content)
+}
+
+fn preview(buffer: &gtk::TextBuffer, empty: &str) -> gtk::ToggleButton {
+    let summary = col(5);
+    let title = label(empty, "card-title");
+    let detail = label("Empty", "muted");
+    for l in [&title, &detail] {
+        l.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        l.set_single_line_mode(true);
+        l.set_max_width_chars(18);
+        summary.append(l);
+    }
+    let card = gtk::ToggleButton::builder().child(&summary).build();
+    card.add_css_class("clip-preview");
+    card.set_cursor_from_name(Some("pointer"));
+    let empty = empty.to_owned();
+    let update = move |buf: &gtk::TextBuffer| {
+        let limit = buf.iter_at_offset(buf.char_count().min(200));
+        let sample = buf.text(&buf.start_iter(), &limit, false);
+        let mut lines = sample.lines().map(str::trim).filter(|s| !s.is_empty());
+        title.set_text(lines.next().unwrap_or(&empty));
+        if let Some(line) = lines.next() {
+            detail.set_text(line);
+        } else {
+            detail.set_text(&count(buf.char_count()));
+        }
+    };
+    update(buffer);
+    buffer.connect_changed(update);
+    card
+}
+
+fn count(n: i32) -> String {
+    match n {
+        0 => "Empty".into(),
+        1 => "1 character".into(),
+        _ => format!("{n} characters"),
+    }
+}
+
+fn paper(buffer: &gtk::TextBuffer, sharing: Option<&Sharing>) -> Row {
+    let draft = sharing.is_some();
+    let page = col(0);
+    let bar = row(6);
+    bar.add_css_class("clip-bar");
+    let mode = label(if draft { "Draft" } else { "From Safari" }, "muted");
+    bar.append(&mode);
+    bar.append(&spacer());
+
+    let msg = label("", "muted");
+    msg.set_wrap(true);
+    msg.set_hexpand(true);
+    let editor = gtk::TextView::builder()
+        .buffer(buffer)
+        .editable(draft)
+        .cursor_visible(draft)
+        .wrap_mode(gtk::WrapMode::WordChar)
+        .pixels_below_lines(4)
+        .pixels_inside_wrap(3)
+        .left_margin(30)
+        .right_margin(30)
+        .top_margin(24)
+        .bottom_margin(24)
+        .build();
+    editor.add_css_class("clip-paper");
+    editor.update_property(&[gtk::accessible::Property::Label(if draft {
+        "Clipboard draft"
+    } else {
+        "Text from Safari"
+    })]);
+
+    if draft {
+        let paste = tool("Clipboard", "Paste", "clip-tool");
+        let weak = editor.downgrade();
+        let notice = msg.clone();
+        paste.connect_clicked(move |btn| {
+            let weak = weak.clone();
+            let notice = notice.clone();
+            btn.clipboard()
+                .read_text_async(gio::Cancellable::NONE, move |result| {
+                    let Some(view) = weak.upgrade() else { return };
+                    if let Ok(Some(value)) = result
+                        && !value.is_empty()
+                    {
+                        let buf = view.buffer();
+                        buf.begin_user_action();
+                        buf.delete_selection(true, true);
+                        buf.insert_at_cursor(&value);
+                        buf.end_user_action();
+                        view.grab_focus();
+                        view.scroll_mark_onscreen(&buf.get_insert());
+                    } else {
+                        notice.set_text("No text available");
+                    }
+                });
+        });
+        bar.append(&paste);
+    }
+    let copy_btn = tool("copy", "Copy", "clip-tool");
+    let source = buffer.clone();
+    let notice = msg.clone();
+    copy_btn.connect_clicked(move |btn| {
+        let value = text(&source);
+        if !value.is_empty() {
+            btn.clipboard().set_text(&value);
+            notice.set_text("Copied");
+        }
+    });
+    bar.append(&copy_btn);
+    let send = sharing.map(|peer| {
+        let send = tool("send", "Send to Safari", "primary");
+        let peer = peer.clone();
+        let source = buffer.clone();
+        let notice = msg.clone();
+        send.connect_clicked(move |_| {
+            notice.set_text(
+                peer.send_text(text(&source).to_string())
+                    .err()
+                    .unwrap_or("Shared with Safari"),
+            );
+        });
+        bar.append(&send);
+        send
+    });
+    page.append(&bar);
+    let sc = gtk::ScrolledWindow::builder()
+        .child(&editor)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .min_content_height(240)
+        .vexpand(true)
+        .build();
+    let surface = gtk::Overlay::new();
+    surface.set_child(Some(&sc));
+    let hint = col(7);
+    hint.add_css_class("clip-hint");
+    hint.set_valign(Align::Start);
+    hint.set_can_target(false);
+    hint.append(&label("New clip", "clip-prompt"));
+    hint.append(&label("Type or paste text here.", "secondary"));
+    surface.add_overlay(&hint);
+    page.append(&surface);
+    let footer = row(12);
+    footer.add_css_class("clip-footer");
+    let size = label("", "muted");
+    footer.append(&msg);
+    footer.append(&size);
+    page.append(&footer);
+
+    let title = gtk::TextTag::builder()
+        .weight(700)
+        .scale(1.55)
+        .pixels_below_lines(8)
+        .build();
+    buffer.tag_table().add(&title);
+    let send = send.map(|b| b.downgrade());
+    let copy_btn = copy_btn.downgrade();
+    let update = move |buf: &gtk::TextBuffer| {
+        let n = buf.char_count();
+        hint.set_visible(draft && n == 0);
+        msg.set_text("");
+        size.set_text(&if n == 0 { String::new() } else { count(n) });
+        if let Some(copy_btn) = copy_btn.upgrade() {
+            copy_btn.set_sensitive(n > 0);
+        }
+        if let Some(send) = send.as_ref().and_then(|b| b.upgrade()) {
+            send.set_sensitive(n > 0);
+        }
+        let start = buf.start_iter();
+        buf.remove_tag(&title, &start, &buf.end_iter());
+        if !start.ends_line() {
+            let mut end = start;
+            end.forward_to_line_end();
+            buf.apply_tag(&title, &start, &end);
+        }
+    };
+    update(buffer);
+    buffer.connect_changed(update);
+    page
+}
+
+pub fn view(sharing: &Sharing) -> Row {
+    let page = page();
+    let book = row(0);
+    book.add_css_class("clip-book");
+    book.set_vexpand(true);
+    let rail = col(10);
+    rail.add_css_class("clip-rail");
+    let draft = gtk::TextBuffer::new(None);
+    let inbox = sharing.clipboard();
+    let local = preview(&draft, "New clip");
+    let remote = preview(inbox, "Received text");
+    remote.set_group(Some(&local));
+    let waiting = copy("Text you send from Safari will appear here.");
+    waiting.add_css_class("clip-waiting");
+    waiting.set_max_width_chars(22);
+    for (name, title, card) in [
+        ("edit", "On this device", &local),
+        ("Safari", "From Safari", &remote),
+    ] {
+        let source = row(7);
+        source.add_css_class("clip-source");
+        source.append(&icon(name, 16));
+        source.append(&label(title, "action-name"));
+        rail.append(&source);
+        rail.append(card);
+    }
+    rail.append(&waiting);
+    let gap = col(0);
+    gap.set_vexpand(true);
+    rail.append(&gap);
+    let privacy = copy("Orchard reads your clipboard only when you paste.");
+    privacy.add_css_class("clip-privacy");
+    privacy.set_max_width_chars(22);
+    rail.append(&privacy);
+    book.append(&rail);
+    let pages = gtk::Stack::builder()
+        .hexpand(true)
+        .transition_type(gtk::StackTransitionType::Crossfade)
+        .transition_duration(140)
+        .build();
+    pages.add_named(&paper(&draft, Some(sharing)), Some("draft"));
+    pages.add_named(&paper(inbox, None), Some("received"));
+    for (card, name) in [(&local, "draft"), (&remote, "received")] {
+        let stack = pages.downgrade();
+        card.connect_toggled(move |card| {
+            if card.is_active()
+                && let Some(stack) = stack.upgrade()
+            {
+                stack.set_visible_child_name(name);
+            }
+        });
+    }
+    local.set_active(true);
+    let update = move |buf: &gtk::TextBuffer| {
+        let empty = buf.char_count() == 0;
+        if empty {
+            local.set_active(true);
+        }
+        remote.set_visible(!empty);
+        waiting.set_visible(empty);
+    };
+    update(inbox);
+    inbox.connect_changed(update);
+    book.append(&pages);
+    page.append(&book);
+    page
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires a GTK display"]
+fn clipboard_ui() {
+    gtk::init().unwrap();
+    let win = gtk::ApplicationWindow::builder().build();
+    let sharing = Sharing::new(&win);
+    let page = view(&sharing);
+    let book = page.first_child().unwrap();
+    let rail = book.first_child().unwrap();
+    let pages = book.last_child().unwrap().downcast::<gtk::Stack>().unwrap();
+    let remote = rail
+        .first_child()
+        .unwrap()
+        .next_sibling()
+        .unwrap()
+        .next_sibling()
+        .unwrap()
+        .next_sibling()
+        .unwrap()
+        .downcast::<gtk::ToggleButton>()
+        .unwrap();
+    let surface = pages
+        .child_by_name("draft")
+        .unwrap()
+        .first_child()
+        .unwrap()
+        .next_sibling()
+        .unwrap()
+        .downcast::<gtk::Overlay>()
+        .unwrap();
+    let buf = surface
+        .child()
+        .unwrap()
+        .downcast::<gtk::ScrolledWindow>()
+        .unwrap()
+        .child()
+        .unwrap()
+        .downcast::<gtk::TextView>()
+        .unwrap()
+        .buffer();
+    assert!(!remote.is_visible());
+    let sample =
+        "Weekend plans\nPick up coffee on the way to the station.\nMeet at the north entrance.";
+    buf.set_text(sample);
+    assert_eq!(buf.start_iter().tags().len(), 1);
+    assert!(buf.iter_at_line(1).unwrap().tags().is_empty());
+    sharing
+        .clipboard()
+        .set_text("Train tickets\nDeparture at 10 AM");
+    assert!(remote.is_visible());
+    assert_eq!(pages.visible_child_name().unwrap(), "draft");
+    remote.set_active(true);
+    assert_eq!(pages.visible_child_name().unwrap(), "received");
+    sharing.clipboard().set_text("");
+    assert!(!remote.is_visible());
+    assert_eq!(pages.visible_child_name().unwrap(), "draft");
+    assert_eq!(text(&buf), sample);
+    buf.insert(&mut buf.start_iter(), "\n");
+    assert!(buf.iter_at_line(1).unwrap().tags().is_empty());
+    buf.set_text("Plain text");
+    assert_eq!(text(&buf), "Plain text");
+    assert_eq!(buf.start_iter().tags().len(), 1);
+}

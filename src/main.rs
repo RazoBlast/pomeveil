@@ -1,6 +1,7 @@
 mod ancs;
 mod backend;
 mod bluetooth;
+mod clipboard;
 mod cloud;
 mod devices;
 mod monitor;
@@ -362,7 +363,8 @@ fn build(app: &gtk::Application, background: bool) {
                 p
             }
             "File Sharing" => tools::files(&win, &sharing),
-            "Clipboard" | "Notes" => tools::editor(name == "Notes", &win, &sharing),
+            "Clipboard" => clipboard::view(&sharing),
+            "Notes" => tools::note(&win),
             "Safari" => tools::browser(&sharing),
             "iCloud" => cloud::page_content(),
             _ => preferences(),

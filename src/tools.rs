@@ -178,47 +178,35 @@ fn open(b: &gtk::Button, url: &str) {
         gtk::UriLauncher::new(&url).launch(win.as_ref(), gio::Cancellable::NONE, |_| {});
     });
 }
-pub fn editor(notes: bool, win: &gtk::ApplicationWindow, sharing: &Sharing) -> Row {
+pub fn note(win: &gtk::ApplicationWindow) -> Row {
     let p = page();
     let area = panel();
-    let h = section(if notes {
-        "Local Note"
-    } else {
-        "Clipboard Text"
-    });
-    if notes {
-        let icloud = action("Open iCloud Notes ↗", "link");
-        open(&icloud, "https://www.icloud.com/notes/");
-        h.append(&icloud);
-    }
+    let h = section("Local Note");
+    let icloud = action("Open iCloud Notes ↗", "link");
+    open(&icloud, "https://www.icloud.com/notes/");
+    h.append(&icloud);
     area.append(&h);
-    area.append(&copy(if notes {
-        "Save a draft on this computer, or open Apple Notes in your browser."
-    } else {
-        "Paste or type text, then send it to the connected browser. Orchard never reads the clipboard automatically."
-    }));
+    area.append(&copy(
+        "Save a draft on this computer, or open Apple Notes in your browser.",
+    ));
     let text = gtk::TextView::builder()
         .wrap_mode(gtk::WrapMode::WordChar)
         .vexpand(true)
         .build();
     let buf = text.buffer();
-    let can_save = if notes {
-        match load("note") {
-            Ok(Some(note)) => {
-                buf.set_text(&note);
-                buf.set_modified(false);
-                true
-            }
-            Ok(None) => true,
-            Err(_) => {
-                area.append(&copy("Couldn’t load the local note. Saving is disabled."));
-                false
-            }
+    let can_save = match load("note") {
+        Ok(Some(note)) => {
+            buf.set_text(&note);
+            buf.set_modified(false);
+            true
         }
-    } else {
-        false
+        Ok(None) => true,
+        Err(_) => {
+            area.append(&copy("Couldn’t load the local note. Saving is disabled."));
+            false
+        }
     };
-    text.set_editable(!notes || can_save);
+    text.set_editable(can_save);
     let sc = gtk::ScrolledWindow::builder()
         .min_content_height(235)
         .child(&text)
@@ -229,34 +217,16 @@ pub fn editor(notes: bool, win: &gtk::ApplicationWindow, sharing: &Sharing) -> R
     msg.set_wrap(true);
     msg.set_max_width_chars(24);
     let copy_btn = action("Copy", "soft");
-    let primary = action(if notes { "Save Note" } else { "Paste" }, "primary");
-    primary.set_sensitive(!notes || can_save);
+    let primary = action("Save Note", "primary");
+    primary.set_sensitive(can_save);
     actions.append(&msg);
     actions.append(&spacer());
     actions.append(&copy_btn);
     actions.append(&primary);
-    if !notes {
-        p.append(sharing.clipboard());
-        let send = action("Send to Safari", "primary");
-        primary.remove_css_class("primary");
-        primary.add_css_class("soft");
-        let buffer = buf.clone();
-        let peer = sharing.clone();
-        let notice = msg.clone();
-        send.connect_clicked(move |_| {
-            let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
-            notice.set_text(
-                peer.send_text(text.to_string())
-                    .err()
-                    .unwrap_or("Shared with Safari"),
-            );
-        });
-        actions.append(&send);
-    }
     area.append(&actions);
     p.append(&area);
     let notice = msg.clone();
-    buf.connect_changed(move |_| notice.set_text(if notes { "Unsaved changes" } else { "" }));
+    buf.connect_changed(move |_| notice.set_text("Unsaved changes"));
     let clipboard_buf = buf.clone();
     let status = msg.clone();
     copy_btn.connect_clicked(move |b| {
@@ -269,40 +239,25 @@ pub fn editor(notes: bool, win: &gtk::ApplicationWindow, sharing: &Sharing) -> R
         if copied {
             b.clipboard().set_text(&content);
         }
-        status.set_text(match (copied, notes && clipboard_buf.is_modified()) {
+        status.set_text(match (copied, clipboard_buf.is_modified()) {
             (true, true) => "Copied · Unsaved changes",
             (true, false) => "Copied",
             (false, true) => "Nothing to copy · Unsaved changes",
             (false, false) => "Nothing to copy",
         });
     });
-    if notes {
-        confirm_note_close(win, &buf);
-        if can_save {
-            primary.connect_clicked(move |_| {
-                let content = buf.text(&buf.start_iter(), &buf.end_iter(), false);
-                if save("note", &content) {
-                    buf.set_modified(false);
-                    msg.set_text("Saved locally");
-                } else if buf.is_modified() {
-                    msg.set_text("Couldn’t save note · Unsaved changes");
-                } else {
-                    msg.set_text("Couldn’t save note");
-                }
-            });
-        }
-    } else {
-        primary.connect_clicked(move |b| {
-            let buf = buf.clone();
-            let msg = msg.clone();
-            b.clipboard()
-                .read_text_async(gio::Cancellable::NONE, move |r| {
-                    if let Ok(Some(s)) = r {
-                        buf.insert_at_cursor(&s)
-                    } else {
-                        msg.set_text("No text available")
-                    }
-                })
+    confirm_note_close(win, &buf);
+    if can_save {
+        primary.connect_clicked(move |_| {
+            let content = buf.text(&buf.start_iter(), &buf.end_iter(), false);
+            if save("note", &content) {
+                buf.set_modified(false);
+                msg.set_text("Saved locally");
+            } else if buf.is_modified() {
+                msg.set_text("Couldn’t save note · Unsaved changes");
+            } else {
+                msg.set_text("Couldn’t save note");
+            }
         });
     }
     p

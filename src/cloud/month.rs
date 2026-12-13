@@ -47,11 +47,20 @@ impl Month {
         let heading = label("", "month-heading");
         header.append(&heading);
         header.append(&spacer());
-        let previous = action("‹", "month-step");
-        let next = action("›", "month-step");
+        let step_button = |name: &str, title: &str| {
+            let arrow = icon(name, 18);
+            arrow.set_halign(gtk::Align::Center);
+            arrow.set_valign(gtk::Align::Center);
+            let step = button("month-step", &arrow);
+            step.set_valign(gtk::Align::Center);
+            step.set_tooltip_text(Some(title));
+            step.update_property(&[gtk::accessible::Property::Label(title)]);
+            step
+        };
+        let previous = step_button("previous", "Previous month");
+        let next = step_button("next", "Next month");
         let reset = action("Today", "soft");
-        previous.set_tooltip_text(Some("Previous month"));
-        next.set_tooltip_text(Some("Next month"));
+        reset.set_valign(gtk::Align::Center);
         for button in [&previous, &reset, &next] {
             header.append(button);
         }
@@ -285,22 +294,34 @@ pub fn check_grid() {
         .downcast::<gtk::Label>()
         .unwrap();
     assert_eq!(title.text(), "Leap day");
-    let next = view
-        .widget
-        .first_child()
-        .unwrap()
+    let header = view.widget.first_child().unwrap();
+    header.allocate(580, 48, -1, None);
+    let next = header
         .last_child()
         .unwrap()
         .downcast::<gtk::Button>()
         .unwrap();
-    next.emit_clicked();
-    assert_eq!(view.date.borrow().month(), 3);
-    assert_eq!(view.date.borrow().day_of_month(), 1);
     let reset = next
         .prev_sibling()
         .unwrap()
         .downcast::<gtk::Button>()
         .unwrap();
+    let previous = reset
+        .prev_sibling()
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap();
+    for step in [&previous, &next] {
+        let icon = step.first_child().unwrap();
+        let bounds = icon.compute_bounds(step).unwrap();
+        assert!((2. * bounds.x() + bounds.width() - step.width() as f32).abs() <= 1.);
+        assert!((2. * bounds.y() + bounds.height() - step.height() as f32).abs() <= 1.);
+    }
+    next.emit_clicked();
+    assert_eq!(view.date.borrow().month(), 3);
+    assert_eq!(view.date.borrow().day_of_month(), 1);
+    previous.emit_clicked();
+    assert_eq!(view.date.borrow().month(), 2);
     reset.emit_clicked();
     assert_eq!(view.date.borrow().day_of_year(), today().day_of_year());
 }

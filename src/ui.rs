@@ -77,7 +77,11 @@ pub fn icon(name: &str, size: i32) -> gtk::Image {
         "edit" => {
             r#"<path d="M11 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M9 15l1-4L19 2l3 3-9 9Z"/>"#
         }
-        "next" => r#"<path d="m9 5 7 7-7 7"/>"#,
+        "previous" => r#"<path d="m15.5 5-7 7 7 7"/>"#,
+        "next" => r#"<path d="m8.5 5 7 7-7 7"/>"#,
+        "copy" => {
+            r#"<rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5V4a2 2 0 0 0-2-2H5a3 3 0 0 0-3 3v8a2 2 0 0 0 2 2h1"/>"#
+        }
         "plus" => r#"<path d="M5 12h14M12 5v14"/>"#,
         "close" => r#"<path d="m6 6 12 12M6 18 18 6"/>"#,
         "min" => r#"<path d="M4 12h16"/>"#,

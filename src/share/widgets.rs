@@ -18,7 +18,7 @@ struct Desk {
     phase: Cell<Phase>,
     revision: Cell<u64>,
     pub tabs: Row,
-    pub clip: Row,
+    clip: gtk::TextBuffer,
     pub files: Row,
 }
 
@@ -79,10 +79,10 @@ impl Sharing {
             phase: Cell::new(Phase::Idle),
             revision: Cell::new(0),
             tabs: col(10),
-            clip: col(10),
+            clip: gtk::TextBuffer::builder().enable_undo(false).build(),
             files: col(10),
         }));
-        for list in [&share.0.files, &share.0.clip, &share.0.tabs] {
+        for list in [&share.0.files, &share.0.tabs] {
             list.set_visible(false)
         }
         let weak = Rc::downgrade(&share.0);
@@ -118,7 +118,7 @@ impl Sharing {
     pub fn tabs(&self) -> &Row {
         &self.0.tabs
     }
-    pub fn clipboard(&self) -> &Row {
+    pub fn clipboard(&self) -> &gtk::TextBuffer {
         &self.0.clip
     }
     pub fn files(&self) -> &Row {
@@ -349,29 +349,14 @@ impl Sharing {
     }
     fn inbox(&self, items: Items) {
         let d = &self.0;
-        for dest in [&d.tabs, &d.clip, &d.files] {
+        for dest in [&d.tabs, &d.files] {
             clear(dest)
         }
-        d.clip.set_visible(!items.text.is_empty());
+        if d.clip.text(&d.clip.start_iter(), &d.clip.end_iter(), false) != items.text {
+            d.clip.set_text(&items.text);
+        }
         d.tabs.set_visible(!items.tabs.is_empty());
         d.files.set_visible(!items.files.is_empty());
-        if !items.text.is_empty() {
-            let area = panel();
-            let head = section("From Safari");
-            let btn = action("Copy", "soft");
-            let received = copy(&items.text);
-            received.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-            received.set_lines(4);
-            received.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            btn.connect_clicked(move |b| {
-                b.clipboard().set_text(&items.text);
-                b.set_label("Copied")
-            });
-            head.append(&btn);
-            area.append(&head);
-            area.append(&received);
-            d.clip.append(&area);
-        }
         if !items.tabs.is_empty() {
             d.tabs.append(&section("Tabs from Safari"))
         }

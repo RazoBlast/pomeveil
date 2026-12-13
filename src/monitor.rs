@@ -17,6 +17,7 @@ struct Feed {
 pub struct Monitor {
     usb: Feed,
     bluetooth: Feed,
+    pub percentage: gtk::Switch,
     pub summary: gtk::Label,
     pub cards: Row,
     pub devices: Row,
@@ -31,6 +32,7 @@ impl Monitor {
         let monitor = Rc::new(Self {
             usb: Feed::default(),
             bluetooth: Feed::default(),
+            percentage: gtk::Switch::new(),
             summary: label("Checking…", "muted"),
             cards: row(16),
             devices: col(12),
@@ -38,6 +40,17 @@ impl Monitor {
             phones: col(8),
             refresh: action("Refresh", "link"),
             window: window.downgrade(),
+        });
+        monitor
+            .percentage
+            .set_active(crate::read("percentage").as_deref() != Some("off"));
+        let weak = Rc::downgrade(&monitor);
+        monitor.percentage.connect_active_notify(move |s| {
+            let saved = crate::save("percentage", if s.is_active() { "on" } else { "off" });
+            s.set_tooltip_text((!saved).then_some("Couldn’t save this preference."));
+            if let Some(m) = weak.upgrade() {
+                m.render();
+            }
         });
         monitor.cards.set_homogeneous(true);
         monitor.cards.set_visible(false);
@@ -109,6 +122,7 @@ impl Monitor {
         clear(&self.devices);
         clear(&self.airpods);
         clear(&self.phones);
+        let percentage = self.percentage.is_active();
         let mut count = 0;
         let mut notices = Vec::new();
         for source in Source::ALL {
@@ -119,15 +133,15 @@ impl Monitor {
                 Some(Ok(found)) if found.is_empty() => source.idle(),
                 Some(Ok(found)) => {
                     for device in found {
-                        self.devices.append(&line(source, device));
+                        self.devices.append(&line(source, device, percentage));
                         if device.kind == Kind::AirPods {
-                            self.airpods.append(&line(source, device));
+                            self.airpods.append(&line(source, device, percentage));
                         } else if source == Source::Usb {
                             self.phones
                                 .append(&phone_row(&device.model, device.os.as_deref()));
                         }
                         if count < 3 {
-                            self.cards.append(&live_card(source, device))
+                            self.cards.append(&live_card(source, device, percentage))
                         }
                         count += 1;
                     }
@@ -204,7 +218,7 @@ fn artwork_name(device: &Device) -> &str {
     }
 }
 
-fn line(source: Source, device: &Device) -> Row {
+fn line(source: Source, device: &Device, percentage: bool) -> Row {
     let item = row(14);
     item.add_css_class("item");
     item.append(&product_art(device.kind.label(), artwork_name(device), 54));
@@ -226,21 +240,17 @@ fn line(source: Source, device: &Device) -> Row {
     subtitle.set_tooltip_text(Some(&text));
     detail.append(&subtitle);
     item.append(&detail);
-    item.append(&label(&device.level(), "card-title"));
+    item.append(&crate::battery::indicator(device, percentage));
     item
 }
 
-fn live_card(source: Source, device: &Device) -> gtk::Button {
-    let text = match device.battery {
-        Some(p) => format!("{} · {p}%", source.label()),
-        None => format!("{} · —", source.label()),
-    };
+fn live_card(source: Source, device: &Device, percentage: bool) -> gtk::Button {
     let card = device_card(
         device.kind.label(),
         artwork_name(device),
         &device.name,
-        &text,
-        true,
+        source.label(),
+        Some(crate::battery::indicator(device, percentage)),
     );
     card.set_tooltip_text(Some(&format!("{} · {}", device.name, device.level())));
     let destination = match device.kind {

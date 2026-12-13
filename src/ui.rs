@@ -46,7 +46,15 @@ pub fn icon(name: &str, size: i32) -> gtk::Image {
         "Clipboard" => {
             r#"<path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="8" y="2" width="8" height="5" rx="2"/><path d="M8 12h8m-8 4h6"/>"#
         }
-        "Notes" => {
+        "Now Playing" => {
+            r#"<path d="M9 17V5l12-2v12M9 9l12-2"/><ellipse cx="5.8" cy="17.8" rx="3.2" ry="2.6" fill="black"/><ellipse cx="17.8" cy="15.8" rx="3.2" ry="2.6" fill="black"/>"#
+        }
+        "bolt" => r#"<path fill="black" d="M14 2 5 14h6l-1 8 9-12h-6Z"/>"#,
+        "play" => r#"<path fill="black" d="M6 4v16l13-8Z"/>"#,
+        "pause" => r#"<path fill="black" d="M6 4h4v16H6zm8 0h4v16h-4z"/>"#,
+        "skip" => r#"<path fill="black" d="M3 5v14l9-7zm9 0v14l9-7z"/>"#,
+        "back" => r#"<path fill="black" d="M21 5v14l-9-7zm-9 0v14l-9-7z"/>"#,
+        "Notes" | "Notes & Clipboard" => {
             r#"<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 8h18M7 12h10M7 16h7"/>"#
         }
         "Safari" => {
@@ -140,7 +148,7 @@ pub fn art(kind: &str, size: i32) -> gtk::Image {
         "notch" => include_bytes!("../assets/notch.svg"),
         "Mac" => include_bytes!("../assets/mac.svg"),
         "AirPods" => include_bytes!("../assets/pods.svg"),
-        "Orchard" => include_bytes!("../assets/orchard.svg"),
+        "Pomeveil" => include_bytes!("../assets/pomeveil.svg"),
         _ => include_bytes!("../assets/phone.svg"),
     };
     let image = gtk::Image::from_gicon(&gtk::gio::BytesIcon::new(&glib::Bytes::from_static(data)));
@@ -193,9 +201,9 @@ pub fn hero(add: &gtk::Button) -> gtk::Overlay {
     left.add_css_class("hero-copy");
     left.set_valign(Align::Center);
     left.append(&label("Welcome to", "headline"));
-    let orchard = label("Orchard.", "headline");
+    let pomeveil = label("Pomeveil.", "headline");
 
-    left.append(&orchard);
+    left.append(&pomeveil);
     let line = label("Your Apple devices, at home on Linux.", "tagline");
     left.append(&line);
     left.append(add);
@@ -224,7 +232,13 @@ pub fn hero(add: &gtk::Button) -> gtk::Overlay {
     wrap.set_can_target(false);
     area
 }
-pub fn device_card(kind: &str, model: &str, name: &str, text: &str, online: bool) -> gtk::Button {
+pub fn device_card(
+    kind: &str,
+    model: &str,
+    name: &str,
+    text: &str,
+    battery: Option<Row>,
+) -> gtk::Button {
     let content = col(4);
     content.set_halign(Align::Center);
     let image = product_art(kind, model, 84);
@@ -237,8 +251,14 @@ pub fn device_card(kind: &str, model: &str, name: &str, text: &str, online: bool
     content.append(&title);
     let status = row(6);
     status.set_halign(Align::Center);
-    status.append(&label("●", if online { "online" } else { "dot" }));
+    status.append(&label(
+        "●",
+        if battery.is_some() { "online" } else { "dot" },
+    ));
     status.append(&label(text, "muted"));
+    if let Some(battery) = battery {
+        status.append(&battery);
+    }
     content.append(&status);
     button("card", &content)
 }

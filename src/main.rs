@@ -1,9 +1,12 @@
 mod ancs;
 mod backend;
+mod battery;
 mod bluetooth;
 mod clipboard;
 mod cloud;
 mod devices;
+mod gatt;
+mod media;
 mod monitor;
 mod products;
 mod share;
@@ -20,15 +23,15 @@ const PAGES: [&str; 9] = [
     "Overview",
     "My Devices",
     "File Sharing",
-    "Clipboard",
-    "Notes",
+    "Notes & Clipboard",
+    "Now Playing",
     "Safari",
     "AirPods",
     "Settings",
     "iCloud",
 ];
 fn path(key: &str) -> PathBuf {
-    glib::user_data_dir().join("orchard").join(key)
+    glib::user_data_dir().join("pomeveil").join(key)
 }
 fn load(key: &str) -> std::io::Result<Option<String>> {
     parse_local(std::fs::read_to_string(path(key)))
@@ -184,8 +187,8 @@ fn overview(stack: &gtk::Stack, devices: &std::rc::Rc<devices::Devices>) -> Row 
     actions.set_homogeneous(true);
     for (target, name, symbol) in [
         ("File Sharing", "Send Files", "send"),
-        ("Clipboard", "Clipboard", "Clipboard"),
-        ("Notes", "Quick Note", "edit"),
+        ("Notes & Clipboard", "Notes & Clips", "Notes"),
+        ("Now Playing", "Now Playing", "Now Playing"),
         ("Safari", "Open Link", "Safari"),
     ] {
         let line = row(10);
@@ -215,29 +218,57 @@ fn startup(main: &Row) -> gtk::Widget {
         .transition_type(gtk::StackTransitionType::Crossfade)
         .transition_duration(240)
         .build();
-    let splash = col(14);
+    let splash = col(0);
     splash.set_valign(Align::Center);
     splash.set_halign(Align::Center);
-    splash.append(&art("Orchard", 96));
-    splash.append(&label("Orchard", "splash-name"));
+    let glow = gtk::Overlay::new();
+    glow.add_css_class("splash-glow");
+    let orbit = row(0);
+    orbit.add_css_class("splash-orbit");
+    glow.set_child(Some(&orbit));
+    let mark = art("Pomeveil", 112);
+    mark.add_css_class("splash-mark");
+    mark.set_halign(Align::Center);
+    mark.set_valign(Align::Center);
+    glow.add_overlay(&mark);
+    splash.append(&glow);
+    let name = label("Pomeveil", "splash-name");
+    name.set_xalign(0.5);
+    splash.append(&name);
     if gtk::Settings::default().unwrap().is_gtk_enable_animations() {
         splash.add_css_class("splash-intro");
     }
-    pages.add_named(&splash, Some("splash"));
+    let scene = gtk::CenterBox::new();
+    scene.add_css_class("splash-scene");
+    scene.set_center_widget(Some(&splash));
+    pages.add_named(&scene, Some("splash"));
     pages.add_named(main, Some("main"));
-    let weak = pages.downgrade();
-    glib::timeout_add_local_once(std::time::Duration::from_millis(900), move || {
-        if let Some(pages) = weak.upgrade() {
-            pages.set_visible_child_name("main");
+    let started = std::cell::Cell::new(false);
+    pages.connect_map(move |pages| {
+        if started.replace(true) {
+            return;
         }
+        let weak = pages.downgrade();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(1100), move || {
+            if let Some(pages) = weak.upgrade() {
+                pages.set_visible_child_name("main");
+            }
+        });
     });
     pages.upcast()
 }
 
-fn preferences(win: &gtk::ApplicationWindow) -> Row {
+fn preferences(win: &gtk::ApplicationWindow, percentage: &gtk::Switch) -> Row {
     let p = page();
     let area = panel();
     area.append(&label("Appearance", "section"));
+    let battery = row(8);
+    let title = "Battery percentage";
+    battery.append(&label(title, "card-title"));
+    battery.append(&spacer());
+    percentage.update_property(&[gtk::accessible::Property::Label(title)]);
+    battery.append(percentage);
+    area.append(&battery);
     let startup = row(8);
     let title = "Show splash screen on startup";
     startup.append(&label(title, "card-title"));
@@ -291,8 +322,8 @@ fn preferences(win: &gtk::ApplicationWindow) -> Row {
     p.append(&area);
     p.append(&ancs::settings());
     let about = panel();
-    about.append(&art("Orchard", 66));
-    let title = label("Orchard", "section");
+    about.append(&art("Pomeveil", 66));
+    let title = label("Pomeveil", "section");
     title.set_halign(Align::Center);
     about.append(&title);
     about.append(&copy(concat!("Version ",env!("CARGO_PKG_VERSION")," · Local USB and Bluetooth discovery. Profiles and notes stay on this computer. Use Connect to share tabs, text and files over Wi-Fi.")));
@@ -321,11 +352,11 @@ fn build(app: &gtk::Application, background: bool) {
     }
     let win = gtk::ApplicationWindow::builder()
         .application(app)
-        .title("Orchard")
+        .title("Pomeveil")
         .default_width(1100)
         .default_height(758)
         .build();
-    win.add_css_class("orchard");
+    win.add_css_class("pomeveil");
     if read("transparency").as_deref() != Some("reduced") {
         win.add_css_class("glass");
     }
@@ -339,7 +370,7 @@ fn build(app: &gtk::Application, background: bool) {
     let bar = row(10);
     bar.add_css_class("bar");
     bar.append(&controls(&win));
-    let brand = label("Orchard", "brand-name");
+    let brand = label("Pomeveil", "brand-name");
     bar.append(&brand);
     bar.append(&spacer());
     let tabs = row(3);
@@ -391,11 +422,11 @@ fn build(app: &gtk::Application, background: bool) {
                 p
             }
             "File Sharing" => tools::files(&win, &sharing),
-            "Clipboard" => clipboard::view(&sharing),
-            "Notes" => tools::note(&win),
+            "Notes & Clipboard" => clipboard::view(&win, &sharing),
+            "Now Playing" => media::view(),
             "Safari" => tools::browser(&sharing),
             "iCloud" => cloud::page_content(),
-            _ => preferences(&win),
+            _ => preferences(&win, &devices.monitor.percentage),
         };
         stack.add_named(&scrolled(&content), Some(name));
     }
@@ -473,7 +504,7 @@ fn main() -> glib::ExitCode {
         return match child {
             Ok(_) => glib::ExitCode::SUCCESS,
             Err(e) => {
-                eprintln!("Cannot launch Orchard: {e}");
+                eprintln!("Cannot launch Pomeveil: {e}");
                 glib::ExitCode::FAILURE
             }
         };
@@ -489,7 +520,7 @@ fn main() -> glib::ExitCode {
         };
     }
     let app = gtk::Application::builder()
-        .application_id("io.orchard.Desktop")
+        .application_id("io.pomeveil.Desktop")
         .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
         .build();
     app.add_main_option(

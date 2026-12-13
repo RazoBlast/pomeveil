@@ -29,21 +29,21 @@ impl Tray {
 
 impl ksni::Tray for Tray {
     fn id(&self) -> String {
-        "orchard".into()
+        "pomeveil".into()
     }
     fn title(&self) -> String {
-        "Orchard".into()
+        "Pomeveil".into()
     }
     fn icon_pixmap(&self) -> Vec<Icon> {
         self.icons.clone()
     }
     fn icon_name(&self) -> String {
-        "io.orchard.Desktop".into()
+        "io.pomeveil.Desktop".into()
     }
     fn tool_tip(&self) -> ToolTip {
         ToolTip {
             title: self.title(),
-            description: "Open Orchard".into(),
+            description: "Open Pomeveil".into(),
             ..Default::default()
         }
     }
@@ -54,14 +54,14 @@ impl ksni::Tray for Tray {
     fn menu(&self) -> Vec<MenuItem<Self>> {
         vec![
             StandardItem {
-                label: "Open Orchard".into(),
+                label: "Open Pomeveil".into(),
                 activate: Box::new(|t: &mut Self| t.present()),
                 ..Default::default()
             }
             .into(),
             MenuItem::Separator,
             StandardItem {
-                label: "Quit Orchard".into(),
+                label: "Quit Pomeveil".into(),
                 activate: Box::new(|t: &mut Self| {
                     t.dispatch(|w| {
                         gio::prelude::ActionGroupExt::activate_action(&w, "quit", None);
@@ -82,7 +82,7 @@ impl ksni::Tray for Tray {
 }
 
 fn icon(size: i32) -> Result<Icon, glib::Error> {
-    let data = glib::Bytes::from_static(include_bytes!("../assets/orchard.svg"));
+    let data = glib::Bytes::from_static(include_bytes!("../assets/pomeveil.svg"));
     let stream = gio::MemoryInputStream::from_bytes(&data);
     let pix = gtk::gdk_pixbuf::Pixbuf::from_stream_at_scale(
         &stream,
@@ -129,7 +129,7 @@ pub fn install(win: &gtk::ApplicationWindow) -> bool {
             true
         }
         Err(e) => {
-            eprintln!("Orchard tray unavailable: {e}");
+            eprintln!("Pomeveil tray unavailable: {e}");
             false
         }
     }

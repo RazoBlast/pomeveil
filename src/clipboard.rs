@@ -51,12 +51,24 @@ fn count(n: i32) -> String {
     }
 }
 
-fn paper(buffer: &gtk::TextBuffer, sharing: Option<&Sharing>) -> Row {
-    let draft = sharing.is_some();
+enum Sheet<'a> {
+    Note(bool),
+    Draft(&'a Sharing),
+    Received,
+}
+
+fn paper(buffer: &gtk::TextBuffer, sheet: Sheet<'_>) -> Row {
+    let note = matches!(sheet, Sheet::Note(_));
+    let editable = matches!(sheet, Sheet::Draft(_) | Sheet::Note(true));
+    let (caption, description) = match sheet {
+        Sheet::Note(_) => ("On this computer", "Local note"),
+        Sheet::Draft(_) => ("Draft", "Clipboard draft"),
+        Sheet::Received => ("From Safari", "Text from Safari"),
+    };
     let page = col(0);
     let bar = row(6);
     bar.add_css_class("clip-bar");
-    let mode = label(if draft { "Draft" } else { "From Safari" }, "muted");
+    let mode = label(caption, "muted");
     bar.append(&mode);
     bar.append(&spacer());
 
@@ -65,8 +77,8 @@ fn paper(buffer: &gtk::TextBuffer, sharing: Option<&Sharing>) -> Row {
     msg.set_hexpand(true);
     let editor = gtk::TextView::builder()
         .buffer(buffer)
-        .editable(draft)
-        .cursor_visible(draft)
+        .editable(editable)
+        .cursor_visible(editable)
         .wrap_mode(gtk::WrapMode::WordChar)
         .pixels_below_lines(4)
         .pixels_inside_wrap(3)
@@ -76,13 +88,8 @@ fn paper(buffer: &gtk::TextBuffer, sharing: Option<&Sharing>) -> Row {
         .bottom_margin(24)
         .build();
     editor.add_css_class("clip-paper");
-    editor.update_property(&[gtk::accessible::Property::Label(if draft {
-        "Clipboard draft"
-    } else {
-        "Text from Safari"
-    })]);
-
-    if draft {
+    editor.update_property(&[gtk::accessible::Property::Label(description)]);
+    if editable {
         let paste = tool("Clipboard", "Paste", "clip-tool");
         let weak = editor.downgrade();
         let notice = msg.clone();
@@ -120,7 +127,35 @@ fn paper(buffer: &gtk::TextBuffer, sharing: Option<&Sharing>) -> Row {
         }
     });
     bar.append(&copy_btn);
-    let send = sharing.map(|peer| {
+    if let Sheet::Note(can_save) = sheet {
+        let save = action("Save Note", "primary");
+        save.set_sensitive(can_save);
+        if !can_save {
+            page.append(&copy("Couldn’t load your note. Saving is disabled."));
+        }
+        let source = buffer.clone();
+        let notice = msg.clone();
+        save.connect_clicked(move |_| {
+            if crate::save("note", &text(&source)) {
+                source.set_modified(false);
+                notice.set_text("Saved locally");
+            } else {
+                notice.set_text("Couldn’t save note");
+            }
+        });
+        bar.append(&save);
+        let mode = mode.downgrade();
+        buffer.connect_modified_changed(move |buf| {
+            if let Some(mode) = mode.upgrade() {
+                mode.set_text(if buf.is_modified() {
+                    "Unsaved changes"
+                } else {
+                    caption
+                });
+            }
+        });
+    }
+    let send = if let Sheet::Draft(peer) = sheet {
         let send = tool("send", "Send to Safari", "primary");
         let peer = peer.clone();
         let source = buffer.clone();
@@ -133,8 +168,10 @@ fn paper(buffer: &gtk::TextBuffer, sharing: Option<&Sharing>) -> Row {
             );
         });
         bar.append(&send);
-        send
-    });
+        Some(send)
+    } else {
+        None
+    };
     page.append(&bar);
     let sc = gtk::ScrolledWindow::builder()
         .child(&editor)
@@ -148,7 +185,10 @@ fn paper(buffer: &gtk::TextBuffer, sharing: Option<&Sharing>) -> Row {
     hint.add_css_class("clip-hint");
     hint.set_valign(Align::Start);
     hint.set_can_target(false);
-    hint.append(&label("New clip", "clip-prompt"));
+    hint.append(&label(
+        if note { "New note" } else { "New clip" },
+        "clip-prompt",
+    ));
     hint.append(&label("Type or paste text here.", "secondary"));
     surface.add_overlay(&hint);
     page.append(&surface);
@@ -169,7 +209,7 @@ fn paper(buffer: &gtk::TextBuffer, sharing: Option<&Sharing>) -> Row {
     let copy_btn = copy_btn.downgrade();
     let update = move |buf: &gtk::TextBuffer| {
         let n = buf.char_count();
-        hint.set_visible(draft && n == 0);
+        hint.set_visible(editable && n == 0);
         msg.set_text("");
         size.set_text(&if n == 0 { String::new() } else { count(n) });
         if let Some(copy_btn) = copy_btn.upgrade() {
@@ -191,23 +231,34 @@ fn paper(buffer: &gtk::TextBuffer, sharing: Option<&Sharing>) -> Row {
     page
 }
 
-pub fn view(sharing: &Sharing) -> Row {
+pub fn view(win: &gtk::ApplicationWindow, sharing: &Sharing) -> Row {
     let page = page();
     let book = row(0);
     book.add_css_class("clip-book");
     book.set_vexpand(true);
     let rail = col(10);
     rail.add_css_class("clip-rail");
+    let note = gtk::TextBuffer::new(None);
+    let saved = crate::load("note");
+    let can_save = saved.is_ok();
+    if let Ok(Some(value)) = saved {
+        note.set_text(&value);
+    }
+    note.set_modified(false);
+    crate::tools::confirm_note_close(win, &note);
+    let saved = preview(&note, "New note");
     let draft = gtk::TextBuffer::new(None);
     let inbox = sharing.clipboard();
     let local = preview(&draft, "New clip");
     let remote = preview(inbox, "Received text");
-    remote.set_group(Some(&local));
+    local.set_group(Some(&saved));
+    remote.set_group(Some(&saved));
     let waiting = copy("Text you send from Safari will appear here.");
     waiting.add_css_class("clip-waiting");
     waiting.set_max_width_chars(22);
     for (name, title, card) in [
-        ("edit", "On this device", &local),
+        ("Notes", "Local Note", &saved),
+        ("Clipboard", "Clipboard", &local),
         ("Safari", "From Safari", &remote),
     ] {
         let source = row(7);
@@ -221,7 +272,17 @@ pub fn view(sharing: &Sharing) -> Row {
     let gap = col(0);
     gap.set_vexpand(true);
     rail.append(&gap);
-    let privacy = copy("Orchard reads your clipboard only when you paste.");
+    let icloud = action("Open iCloud Notes ↗", "link");
+    icloud.connect_clicked(|b| {
+        let win = b.root().and_downcast::<gtk::Window>();
+        gtk::UriLauncher::new("https://www.icloud.com/notes/").launch(
+            win.as_ref(),
+            gio::Cancellable::NONE,
+            |_| {},
+        );
+    });
+    rail.append(&icloud);
+    let privacy = copy("Pomeveil reads your clipboard only when you paste.");
     privacy.add_css_class("clip-privacy");
     privacy.set_max_width_chars(22);
     rail.append(&privacy);
@@ -231,9 +292,10 @@ pub fn view(sharing: &Sharing) -> Row {
         .transition_type(gtk::StackTransitionType::Crossfade)
         .transition_duration(140)
         .build();
-    pages.add_named(&paper(&draft, Some(sharing)), Some("draft"));
-    pages.add_named(&paper(inbox, None), Some("received"));
-    for (card, name) in [(&local, "draft"), (&remote, "received")] {
+    pages.add_named(&paper(&note, Sheet::Note(can_save)), Some("note"));
+    pages.add_named(&paper(&draft, Sheet::Draft(sharing)), Some("draft"));
+    pages.add_named(&paper(inbox, Sheet::Received), Some("received"));
+    for (card, name) in [(&saved, "note"), (&local, "draft"), (&remote, "received")] {
         let stack = pages.downgrade();
         card.connect_toggled(move |card| {
             if card.is_active()
@@ -243,10 +305,10 @@ pub fn view(sharing: &Sharing) -> Row {
             }
         });
     }
-    local.set_active(true);
+    saved.set_active(true);
     let update = move |buf: &gtk::TextBuffer| {
         let empty = buf.char_count() == 0;
-        if empty {
+        if empty && remote.is_active() {
             local.set_active(true);
         }
         remote.set_visible(!empty);
@@ -266,21 +328,20 @@ fn clipboard_ui() {
     gtk::init().unwrap();
     let win = gtk::ApplicationWindow::builder().build();
     let sharing = Sharing::new(&win);
-    let page = view(&sharing);
+    let page = view(&win, &sharing);
     let book = page.first_child().unwrap();
     let rail = book.first_child().unwrap();
     let pages = book.last_child().unwrap().downcast::<gtk::Stack>().unwrap();
-    let remote = rail
-        .first_child()
-        .unwrap()
-        .next_sibling()
-        .unwrap()
-        .next_sibling()
-        .unwrap()
-        .next_sibling()
-        .unwrap()
-        .downcast::<gtk::ToggleButton>()
-        .unwrap();
+    let cards = rail
+        .observe_children()
+        .iter::<gtk::glib::Object>()
+        .flatten()
+        .filter_map(|w| w.downcast::<gtk::ToggleButton>().ok())
+        .collect::<Vec<_>>();
+    assert_eq!(cards.len(), 3);
+    assert_eq!(pages.visible_child_name().unwrap(), "note");
+    cards[1].set_active(true);
+    let remote = &cards[2];
     let surface = pages
         .child_by_name("draft")
         .unwrap()
@@ -316,6 +377,11 @@ fn clipboard_ui() {
     sharing.clipboard().set_text("");
     assert!(!remote.is_visible());
     assert_eq!(pages.visible_child_name().unwrap(), "draft");
+    assert_eq!(text(&buf), sample);
+    cards[0].set_active(true);
+    sharing.clipboard().set_text("Incoming");
+    sharing.clipboard().set_text("");
+    assert_eq!(pages.visible_child_name().unwrap(), "note");
     assert_eq!(text(&buf), sample);
     buf.insert(&mut buf.start_iter(), "\n");
     assert!(buf.iter_at_line(1).unwrap().tags().is_empty());

@@ -32,19 +32,19 @@ enum Phase {
 impl Sharing {
     pub fn new(parent: &gtk::ApplicationWindow) -> Self {
         let popup = gtk::Window::builder()
-            .title("Connect to Orchard")
+            .title("Connect to Pomeveil")
             .transient_for(parent)
             .destroy_with_parent(true)
             .modal(true)
             .hide_on_close(true)
             .resizable(false)
             .build();
-        popup.add_css_class("orchard");
+        popup.add_css_class("pomeveil");
         let content = col(12);
         content.add_css_class("connect-box");
         let header = row(8);
         header.add_css_class("dialog-bar");
-        header.append(&label("Orchard", "card-title"));
+        header.append(&label("Pomeveil", "card-title"));
         header.append(&spacer());
         let close = button("dismiss", &icon("close", 16));
         close.set_tooltip_text(Some("Close"));
@@ -265,7 +265,7 @@ impl Sharing {
                     .saturating_duration_since(Instant::now())
                     .as_secs()
                     .div_ceil(60);
-                area.append(&copy(&format!("About {mins} min left. Open Safari, Clipboard or File Sharing in Orchard. Save received files before you stop.")));
+                area.append(&copy(&format!("About {mins} min left. Open Safari, Notes & Clipboard or File Sharing in Pomeveil. Save received files before you stop.")));
                 let done = action("Continue Sharing", "primary");
                 let popup = d.popup.downgrade();
                 done.connect_clicked(move |_| {

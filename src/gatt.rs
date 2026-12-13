@@ -13,6 +13,24 @@ const SOURCE: &str = "9fbf120d-6301-42d9-8c58-25e699a21dbd";
 const DATA: &str = "22eac6e9-24d6-4bb5-be44-b36ace7c7bfb";
 const CONTROL: &str = "69d1d8f3-45e1-49a8-9821-9bbdfdaad9d9";
 
+#[derive(Clone, Copy)]
+pub struct Service {
+    pub uuid: &'static str,
+    pub source: &'static str,
+    pub data: &'static str,
+    pub control: &'static str,
+    pub waiting: &'static str,
+    pub advice: &'static str,
+}
+pub const NOTIFICATIONS: Service = Service {
+    uuid: ANCS_UUID,
+    source: SOURCE,
+    data: DATA,
+    control: CONTROL,
+    waiting: "Waiting for a paired iPhone with Bluetooth notification sharing.",
+    advice: "Cannot subscribe. Check Share System Notifications on the iPhone.",
+};
+
 pub enum Input {
     Source(Vec<u8>),
     Data(Vec<u8>),
@@ -25,10 +43,14 @@ struct Paths {
     data: String,
     control: String,
 }
-fn find(objects: &Objects) -> Result<Paths, &'static str> {
+fn find(objects: &Objects, profile: Service) -> Result<Paths, &'static str> {
     let mut phones = objects.iter().filter_map(|(path, ifaces)| {
         let service = ifaces.get("org.bluez.GattService1")?;
-        if !service.get("UUID")?.str()?.eq_ignore_ascii_case(ANCS_UUID) {
+        if !service
+            .get("UUID")?
+            .str()?
+            .eq_ignore_ascii_case(profile.uuid)
+        {
             return None;
         }
         let device = service.get("Device")?.get::<ObjectPath>()?;
@@ -49,20 +71,18 @@ fn find(objects: &Objects) -> Result<Paths, &'static str> {
         };
         Some(Paths {
             device: device.as_str().into(),
-            source: characteristic(SOURCE)?,
-            data: characteristic(DATA)?,
-            control: characteristic(CONTROL)?,
+            source: characteristic(profile.source)?,
+            data: characteristic(profile.data)?,
+            control: characteristic(profile.control)?,
         })
     });
-    let phone = phones
-        .next()
-        .ok_or("Waiting for a paired iPhone with Bluetooth notification sharing.")?;
+    let phone = phones.next().ok_or(profile.waiting)?;
     if phones.next().is_some() {
         return Err("More than one iPhone is connected. Connect only the one you want to use.");
     }
     Ok(phone)
 }
-async fn discover(bus: &gio::DBusConnection) -> Result<Paths, &'static str> {
+async fn discover(bus: &gio::DBusConnection, profile: Service) -> Result<Paths, &'static str> {
     let reply = bus
         .call_future(
             Some("org.bluez"),
@@ -79,21 +99,22 @@ async fn discover(bus: &gio::DBusConnection) -> Result<Paths, &'static str> {
     let (objects,) = reply
         .get::<(Objects,)>()
         .ok_or("Invalid Bluetooth device list.")?;
-    find(&objects)
+    find(&objects, profile)
 }
 
 pub struct Link {
+    profile: Service,
     bus: gio::DBusConnection,
     paths: Paths,
     _subscriptions: Vec<gio::SignalSubscription>,
     pub input: Receiver<Input>,
 }
 impl Link {
-    pub async fn open() -> Result<Self, &'static str> {
+    pub async fn open(profile: Service) -> Result<Self, &'static str> {
         let bus = gio::bus_get_future(gio::BusType::System)
             .await
             .map_err(|_| "Cannot reach the system bus.")?;
-        let paths = discover(&bus).await?;
+        let paths = discover(&bus, profile).await?;
         let (tx, input) = mpsc::channel();
         let mut subscriptions = Vec::new();
         for (path, interface, kind) in [
@@ -131,12 +152,13 @@ impl Link {
             ));
         }
         let link = Self {
+            profile,
             bus,
             paths,
             _subscriptions: subscriptions,
             input,
         };
-        let advice = "Cannot subscribe. Check Share System Notifications on the iPhone.";
+        let advice = profile.advice;
         link.call(&link.paths.data, "StartNotify", None)
             .await
             .map_err(|_| advice)?;
@@ -170,17 +192,21 @@ impl Link {
             .await
     }
     pub async fn write(&self, bytes: Vec<u8>) -> bool {
+        self.write_path(&self.paths.control, bytes).await
+    }
+    pub async fn register(&self, bytes: Vec<u8>) -> bool {
+        self.write_path(&self.paths.data, bytes).await
+    }
+    async fn write_path(&self, path: &str, bytes: Vec<u8>) -> bool {
         let options = Properties::from([("type".into(), "request".to_variant())]);
-        self.call(
-            &self.paths.control,
-            "WriteValue",
-            Some(&(bytes, options).to_variant()),
-        )
-        .await
-        .is_ok()
+        self.call(path, "WriteValue", Some(&(bytes, options).to_variant()))
+            .await
+            .is_ok()
     }
     pub async fn current(&self) -> bool {
-        discover(&self.bus).await.is_ok_and(|p| p == self.paths)
+        discover(&self.bus, self.profile)
+            .await
+            .is_ok_and(|p| p == self.paths)
     }
     pub async fn stop(self) {
         for path in [&self.paths.source, &self.paths.data] {
@@ -238,13 +264,16 @@ mod tests {
     fn only_one_bonded_phone_with_its_own_characteristics() {
         let mut objects = Objects::new();
         add_phone(&mut objects, "/a", false);
-        assert!(find(&objects).is_err());
+        assert!(find(&objects, NOTIFICATIONS).is_err());
         add_phone(&mut objects, "/b", true);
-        assert_eq!(find(&objects).unwrap().control, "/b/service/ch2");
+        assert_eq!(
+            find(&objects, NOTIFICATIONS).unwrap().control,
+            "/b/service/ch2"
+        );
         objects.remove(&path("/b/service/ch1"));
-        assert!(find(&objects).is_err());
+        assert!(find(&objects, NOTIFICATIONS).is_err());
         add_phone(&mut objects, "/b", true);
         add_phone(&mut objects, "/c", true);
-        assert!(find(&objects).is_err());
+        assert!(find(&objects, NOTIFICATIONS).is_err());
     }
 }

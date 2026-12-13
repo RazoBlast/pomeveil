@@ -38,7 +38,7 @@ impl Overlay {
         let (tx, clicks) = mpsc::channel();
         std::thread::spawn(move || {
             if let Err(e) = run(rx, tx) {
-                eprintln!("Orchard overlay unavailable: {e}");
+                eprintln!("Pomeveil overlay unavailable: {e}");
             }
         });
         Self { display, clicks }
@@ -128,7 +128,7 @@ fn run(rx: Receiver<Option<Banner>>, out: Sender<Click>) -> Result<()> {
                     &base,
                     None,
                     shell::Layer::Overlay,
-                    "orchard-notifications".into(),
+                    "pomeveil-notifications".into(),
                     &q,
                     (),
                 );
@@ -151,7 +151,7 @@ fn run(rx: Receiver<Option<Banner>>, out: Sender<Click>) -> Result<()> {
             && v.ready
         {
             let mut image = paint::render(b, s.hover)?;
-            let mut file = File::from(memfd_create("orchard-banner", MemfdFlags::CLOEXEC)?);
+            let mut file = File::from(memfd_create("pomeveil-banner", MemfdFlags::CLOEXEC)?);
             let stride = image.stride();
             let data = image.data()?;
             file.write_all(&data)?;
@@ -169,8 +169,8 @@ fn run(rx: Receiver<Option<Banner>>, out: Sender<Click>) -> Result<()> {
             v.base.attach(Some(&buf), 0, 0);
             v.base.damage_buffer(0, 0, WIDTH * SCALE, HEIGHT * SCALE);
             v.base.commit();
-            if std::env::var_os("ORCHARD_DIAGNOSTICS").is_some() {
-                eprintln!("Orchard overlay frame committed");
+            if std::env::var_os("POMEVEIL_DIAGNOSTICS").is_some() {
+                eprintln!("Pomeveil overlay frame committed");
             }
             buf.destroy();
             s.dirty = false;
@@ -383,18 +383,18 @@ mod tests {
             let call = event.category == CALL;
             let b = Banner {
                 event,
-                title: "Orchard Test".into(),
+                title: "Pomeveil Test".into(),
                 detail: if call {
                     "Incoming call preview"
                 } else {
                     "Notification preview"
                 }
                 .into(),
-                app: "Orchard".into(),
+                app: "Pomeveil".into(),
                 accept: "Accept".into(),
                 decline: "Decline".into(),
             };
-            if let Some(dir) = std::env::var_os("ORCHARD_PREVIEW_DIR") {
+            if let Some(dir) = std::env::var_os("POMEVEIL_PREVIEW_DIR") {
                 let mut surface = paint::render(&b, None).unwrap();
                 std::fs::write(
                     std::path::PathBuf::from(dir).join(if call {

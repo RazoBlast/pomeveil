@@ -7,21 +7,21 @@ sh fetch-products.sh
 cargo build --release --locked --target-dir target
 bin="$HOME/.local/bin"
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
-app=io.orchard.Desktop
-install -Dm755 target/release/orchard "$bin/orchard"
-install -Dm644 assets/orchard.svg "$data/icons/hicolor/scalable/apps/$app.svg"
+app=io.pomeveil.Desktop
+install -Dm755 target/release/pomeveil "$bin/pomeveil"
+install -Dm644 assets/pomeveil.svg "$data/icons/hicolor/scalable/apps/$app.svg"
 mkdir -p "$data/applications"
 cat > "$data/applications/$app.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Orchard
+Name=Pomeveil
 Comment=Check Apple device connections on Linux
-Exec="$bin/orchard"
+Exec="$bin/pomeveil"
 Icon=$app
 Terminal=false
 Categories=Utility;GTK;
 StartupWMClass=$app
-Keywords=AirPods;iPhone;Notes;Clipboard;
+Keywords=AirPods;iPhone;Notes;Clipboard;Media;Calendar;Contacts;
 EOF
 if command -v update-desktop-database >/dev/null; then
     update-desktop-database "$data/applications"

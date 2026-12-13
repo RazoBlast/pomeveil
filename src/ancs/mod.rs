@@ -1,10 +1,9 @@
-mod bluez;
 mod overlay;
 mod paint;
 mod protocol;
 
+use crate::gatt::{Input, Link, NOTIFICATIONS};
 use crate::{load, save, ui::*};
-use bluez::{Input, Link};
 use gtk::{glib, prelude::*};
 use overlay::Overlay;
 use protocol::{Banner, CALL, Event, Feed};
@@ -21,7 +20,7 @@ const DISPLAY_ERROR: &str = "Banners require a Wayland session with layer shell.
 fn status(label: &gtk::Label, message: &str) {
     if label.text() != message {
         label.set_text(message);
-        eprintln!("Orchard ANCS · {message}");
+        eprintln!("Pomeveil ANCS · {message}");
     }
 }
 
@@ -54,7 +53,7 @@ pub fn settings() -> gtk::Box {
                 glib::timeout_future(Duration::from_millis(400)).await;
                 continue;
             }
-            match Link::open().await {
+            match Link::open(NOTIFICATIONS).await {
                 Err(e) => status(&state, e),
                 Ok(link) => {
                     let message = listen(&link, &toggle, &state).await;

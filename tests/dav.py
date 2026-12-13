@@ -15,7 +15,7 @@ secret = "localtest-01234"
 fixtures = {
     "calendar": ("calendar", "ics", """BEGIN:VCALENDAR
 VERSION:2.0
-PRODID:-//Orchard//Test//EN
+PRODID:-//Pomeveil//Test//EN
 BEGIN:VEVENT
 UID:{uid}
 DTSTAMP:20261212T090000Z
@@ -78,6 +78,8 @@ def test_sync(folder, base):
         path.write_text(path.read_text().replace("Remote", "Edited"))
         (local / ("new." + ext)).write_text(content.format(uid="new", title="Local"))
         put(name, "two", "Changed")
+    folder = folder.rename(folder.with_name("pomeveil"))
+    root = folder / root.name
     second = sync()
     for name, (_, ext, _) in fixtures.items():
         assert second[name]["status"] == "ok", second

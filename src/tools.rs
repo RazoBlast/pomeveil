@@ -1,5 +1,5 @@
 use crate::share::{Sharing, link_qr, web_address};
-use crate::{load, save, ui::*};
+use crate::ui::*;
 use gtk::{Align, Box as Row, gdk, gio, glib, prelude::*};
 use std::{
     cell::{Cell, RefCell},
@@ -171,98 +171,7 @@ pub fn files(win: &gtk::ApplicationWindow, sharing: &Sharing) -> Row {
     });
     p
 }
-fn open(b: &gtk::Button, url: &str) {
-    let url = url.to_string();
-    b.connect_clicked(move |b| {
-        let win = b.root().and_downcast::<gtk::Window>();
-        gtk::UriLauncher::new(&url).launch(win.as_ref(), gio::Cancellable::NONE, |_| {});
-    });
-}
-pub fn note(win: &gtk::ApplicationWindow) -> Row {
-    let p = page();
-    let area = panel();
-    let h = section("Local Note");
-    let icloud = action("Open iCloud Notes ↗", "link");
-    open(&icloud, "https://www.icloud.com/notes/");
-    h.append(&icloud);
-    area.append(&h);
-    area.append(&copy(
-        "Save a draft on this computer, or open Apple Notes in your browser.",
-    ));
-    let text = gtk::TextView::builder()
-        .wrap_mode(gtk::WrapMode::WordChar)
-        .vexpand(true)
-        .build();
-    let buf = text.buffer();
-    let can_save = match load("note") {
-        Ok(Some(note)) => {
-            buf.set_text(&note);
-            buf.set_modified(false);
-            true
-        }
-        Ok(None) => true,
-        Err(_) => {
-            area.append(&copy("Couldn’t load the local note. Saving is disabled."));
-            false
-        }
-    };
-    text.set_editable(can_save);
-    let sc = gtk::ScrolledWindow::builder()
-        .min_content_height(235)
-        .child(&text)
-        .build();
-    area.append(&sc);
-    let actions = row(10);
-    let msg = label("", "muted");
-    msg.set_wrap(true);
-    msg.set_max_width_chars(24);
-    let copy_btn = action("Copy", "soft");
-    let primary = action("Save Note", "primary");
-    primary.set_sensitive(can_save);
-    actions.append(&msg);
-    actions.append(&spacer());
-    actions.append(&copy_btn);
-    actions.append(&primary);
-    area.append(&actions);
-    p.append(&area);
-    let notice = msg.clone();
-    buf.connect_changed(move |_| notice.set_text("Unsaved changes"));
-    let clipboard_buf = buf.clone();
-    let status = msg.clone();
-    copy_btn.connect_clicked(move |b| {
-        let content = clipboard_buf.text(
-            &clipboard_buf.start_iter(),
-            &clipboard_buf.end_iter(),
-            false,
-        );
-        let copied = !content.is_empty();
-        if copied {
-            b.clipboard().set_text(&content);
-        }
-        status.set_text(match (copied, clipboard_buf.is_modified()) {
-            (true, true) => "Copied · Unsaved changes",
-            (true, false) => "Copied",
-            (false, true) => "Nothing to copy · Unsaved changes",
-            (false, false) => "Nothing to copy",
-        });
-    });
-    confirm_note_close(win, &buf);
-    if can_save {
-        primary.connect_clicked(move |_| {
-            let content = buf.text(&buf.start_iter(), &buf.end_iter(), false);
-            if save("note", &content) {
-                buf.set_modified(false);
-                msg.set_text("Saved locally");
-            } else if buf.is_modified() {
-                msg.set_text("Couldn’t save note · Unsaved changes");
-            } else {
-                msg.set_text("Couldn’t save note");
-            }
-        });
-    }
-    p
-}
-fn confirm_note_close(win: &gtk::ApplicationWindow, buf: &gtk::TextBuffer) {
+pub(crate) fn confirm_note_close(win: &gtk::ApplicationWindow, buf: &gtk::TextBuffer) {
     let buf = buf.downgrade();
     let pending = Rc::new(Cell::new(false));
     let quit = gio::SimpleAction::new("quit", None);
@@ -334,7 +243,7 @@ pub fn browser(sharing: &Sharing) -> Row {
     area.append(&preview);
     p.append(&area);
     p.append(sharing.tabs());
-    p.append(&copy("To share a Safari tab group, use Copy Links in Safari. Paste the links into Orchard on your phone and tap Send Tabs."));
+    p.append(&copy("To share a Safari tab group, use Copy Links in Safari. Paste the links into Pomeveil on your phone and tap Send Tabs."));
     let btn = send.downgrade();
     field.connect_activate(move |_| {
         if let Some(b) = btn.upgrade() {

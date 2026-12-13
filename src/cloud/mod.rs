@@ -21,7 +21,7 @@ fn sync(user: &str, password: &str) -> Result<Value, &'static str> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|_| "Sync needs the Orchard Python environment. See the setup guide.")?;
+        .map_err(|_| "Sync needs the Pomeveil Python environment. See the setup guide.")?;
     let input = json!({"user":user,"password":password,"data":crate::path("icloud")});
     let sent = child
         .stdin
@@ -33,7 +33,7 @@ fn sync(user: &str, password: &str) -> Result<Value, &'static str> {
         .map_err(|_| "Couldn’t finish syncing.")?;
     if sent.is_err() || !output.status.success() {
         return Err(
-            "Sync unavailable. Check the Orchard sync installation and local folder permissions.",
+            "Sync unavailable. Check the Pomeveil sync installation and local folder permissions.",
         );
     }
     serde_json::from_slice(&output.stdout).map_err(|_| "Couldn’t read the sync result.")
@@ -167,7 +167,7 @@ pub fn page_content() -> gtk::Box {
         )
     });
     fields.append(&help);
-    fields.append(&copy("Orchard will never ask you to provide your app-specific password in chat, by email, or to another person. Enter it only here."));
+    fields.append(&copy("Pomeveil will never ask you to provide your app-specific password in chat, by email, or to another person. Enter it only here."));
     fields.append(&copy("Two-way sync starts with a new local copy for each account. Later edits and deletions sync both ways. Your app-specific password stays in this session."));
     account.append(&fields);
     let controls = row(10);

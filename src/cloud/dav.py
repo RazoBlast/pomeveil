@@ -1,4 +1,4 @@
-"""Orchard's private DAV worker. Requests and results travel over pipes."""
+"""Pomeveil's private DAV worker. Requests and results travel over pipes."""
 import fcntl
 import hashlib
 import json
@@ -52,7 +52,7 @@ type = "filesystem"
 path = {quote(str(folder))}
 fileext = "{suffix}"
 """
-    with os.fdopen(os.memfd_create("orchard-dav"), "wb") as cfg:
+    with os.fdopen(os.memfd_create("pomeveil-dav"), "wb") as cfg:
         cfg.write(config.encode())
         cfg.flush()
         for args in (["discover", "--no-list"], ["sync"]):

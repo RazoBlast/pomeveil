@@ -68,7 +68,7 @@ impl Devices {
     pub fn compatibility(&self) -> Row {
         let area = panel();
         area.append(&section("Jailbreak Compatibility"));
-        area.append(&copy("Orchard shows the model and iOS version for manual review. Eligibility is not checked automatically."));
+        area.append(&copy("Pomeveil shows the model and iOS version for manual review. Eligibility is not checked automatically."));
         area.append(&label("Connected via USB", "card-title"));
         area.append(&self.monitor.phones);
         if self.writable {
@@ -163,7 +163,7 @@ impl Devices {
         let entries = self.entries.borrow();
         for (i, (kind, name)) in entries.iter().enumerate() {
             if i < 3 {
-                let card = device_card(kind, name, name, "Local profile", false);
+                let card = device_card(kind, name, name, "Local profile", None);
                 card.set_tooltip_text(Some(name));
                 self.bind(&card, i);
                 self.cards.append(&card);
@@ -232,7 +232,7 @@ impl Devices {
             return;
         };
         let d = gtk::Window::builder()
-            .title("Orchard")
+            .title("Pomeveil")
             .transient_for(&win)
             .modal(true)
             .resizable(false)
@@ -254,7 +254,7 @@ impl Devices {
         });
         d.add_controller(esc);
         d.set_titlebar(Some(&row(0)));
-        d.add_css_class("orchard");
+        d.add_css_class("pomeveil");
         let p = page();
         p.set_margin_top(28);
         p.set_width_request(345);

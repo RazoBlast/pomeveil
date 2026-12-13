@@ -39,7 +39,7 @@ pub(super) fn start(ip: Ipv4Addr) -> Result<Session, Box<dyn std::error::Error>>
     let mut params = rcgen::CertificateParams::new(vec![ip.to_string()])?;
     params
         .distinguished_name
-        .push(rcgen::DnType::CommonName, "Orchard");
+        .push(rcgen::DnType::CommonName, "Pomeveil");
     let now = time::OffsetDateTime::now_utc();
     params.not_before = now - time::Duration::minutes(10);
     params.not_after = now + time::Duration::hours(1);
@@ -82,7 +82,7 @@ pub(super) fn start(ip: Ipv4Addr) -> Result<Session, Box<dyn std::error::Error>>
         .build()?;
     session.worker = Some(
         std::thread::Builder::new()
-            .name("orchard-share".into())
+            .name("pomeveil-share".into())
             .spawn(move || {
                 runtime.block_on(async move {
                     let Ok(listener) = tokio::net::TcpListener::from_std(listener) else {

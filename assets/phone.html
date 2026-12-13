@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>Orchard</title>
+<title>Pomeveil</title>
 <style>
 :root{--paper:#ffffff;--ink:#000000;--muted:#606060;--card:white;--accent:#000000;--line:#dddddd;--wash:#ededed}
 @media(prefers-color-scheme:dark){:root{--paper:#000000;--ink:#ffffff;--muted:#bbbbbb;--card:#121212;--accent:#ffffff;--line:#303030;--wash:#222222}}
@@ -38,9 +38,9 @@ footer{text-align:center;margin-top:22px}
 <header>
 <svg viewBox="0 0 128 128" aria-hidden="true"><defs><linearGradient id="sky" x2=".8" y2="1"><stop stop-color="#888888"/><stop offset=".55" stop-color="#333333"/><stop offset="1" stop-color="#111111"/></linearGradient></defs>
 <rect width="128" height="128" rx="32" fill="url(#sky)"/><path fill="white" d="M62 45C61 26 76 16 97 17 95 35 82 47 62 45Z"/><path fill="none" stroke="white" stroke-width="14" d="M84 56a31 31 0 1 1-31-10"/></svg>
-<div><h1>Orchard</h1><p id="status" role="status">Connecting…</p></div>
+<div><h1>Pomeveil</h1><p id="status" role="status">Connecting…</p></div>
 </header>
-<section id="pairing"><h2 id="title">Connect to Linux</h2><div id="code"></div><p id="instructions">Scan the QR code from Orchard on your computer.</p></section>
+<section id="pairing"><h2 id="title">Connect to Linux</h2><div id="code"></div><p id="instructions">Scan the QR code from Pomeveil on your computer.</p></section>
 <main hidden>
 <section id="inbox" hidden><h2>From Linux</h2>
 <div id="copybox" hidden><div id="received"></div><button id="copy">Copy Text</button></div>
@@ -52,9 +52,9 @@ footer{text-align:center;margin-top:22px}
 <section><h2>Clipboard</h2>
 <textarea id="text" aria-label="Clipboard text" placeholder="Paste or type text" rows="3" spellcheck="false"></textarea>
 <button id="sendText">Send Text</button></section>
-<section><h2>Files</h2><p>Up to 20 files and 256 MiB per session. Save them in Orchard on Linux before the session ends.</p>
+<section><h2>Files</h2><p>Up to 20 files and 256 MiB per session. Save them in Pomeveil on Linux before the session ends.</p>
 <input id="files" type="file" multiple aria-label="Select files" style="max-width:100%"><button id="upload">Send Files</button></section>
-<footer><p>End sharing in Orchard on Linux.</p></footer>
+<footer><p>End sharing in Pomeveil on Linux.</p></footer>
 </main>
 <p id="feedback" role="status"></p>
 <script>
@@ -63,7 +63,7 @@ const el=id=>document.getElementById(id), main=document.querySelector('main');
 let key='',previous='',timer,stopped=false,deadline=0;
 function feedback(message){el('feedback').textContent=message;clearTimeout(timer);timer=setTimeout(()=>el('feedback').textContent='',5500)}
 function end(reason){
- stopped=true;key='';previous='';try{sessionStorage.removeItem('orchard')}catch{}
+ stopped=true;key='';previous='';try{sessionStorage.removeItem('pomeveil')}catch{}
  main.hidden=true;el('pairing').hidden=false;el('title').textContent='Session closed';
  el('instructions').textContent=reason;el('status').textContent='Disconnected';
  for(const id of ['code','links','downloads','received','feedback'])el(id).replaceChildren();
@@ -79,7 +79,7 @@ async function call(path,method='GET',body,type){
 }
 function show(items){
  if(items.pending){
-  el('code').textContent=items.code;el('instructions').textContent='Match this code in Orchard and approve on Linux.';el('status').textContent='Waiting for approval';return
+  el('code').textContent=items.code;el('instructions').textContent='Match this code in Pomeveil and approve on Linux.';el('status').textContent='Waiting for approval';return
  }
  main.hidden=false;el('pairing').hidden=true;
  el('inbox').hidden=!items.text&&!items.files.length&&!items.tabs.length;
@@ -120,10 +120,10 @@ async function start(){
  if(/^[0-9a-f]{48}$/.test(invite)){
   key=invite;const pair=await (await call('/pair','POST')).json();key=pair.key;
   deadline=Date.now()+pair.remaining*1000;
-  try{sessionStorage.setItem('orchard',JSON.stringify({key,deadline}))}catch{}
+  try{sessionStorage.setItem('pomeveil',JSON.stringify({key,deadline}))}catch{}
  }else{
-  const saved=JSON.parse(sessionStorage.getItem('orchard')||'null');
-  if(!saved)return end('Scan the QR code from Orchard on Linux.');
+  const saved=JSON.parse(sessionStorage.getItem('pomeveil')||'null');
+  if(!saved)return end('Scan the QR code from Pomeveil on Linux.');
   key=saved.key;deadline=saved.deadline;
  }
  poll()
@@ -159,12 +159,12 @@ action('sendTabs',async()=>{
  const links=extract(el('urls').value);
  if(!links.length||links.length>40)throw Error('Paste 1–40 web links.');
  await call('/tabs','POST',JSON.stringify(links),'application/json');
- el('urls').value='';feedback('Sent '+links.length+' to Safari in Orchard')
+ el('urls').value='';feedback('Sent '+links.length+' to Safari in Pomeveil')
 });
 action('sendText',async()=>{
  const value=el('text').value;if(!value)throw Error('Enter text first.');
  await call('/clip','POST',value,'text/plain;charset=UTF-8');
- if(el('text').value===value)el('text').value='';feedback('Sent to Clipboard in Orchard')
+ if(el('text').value===value)el('text').value='';feedback('Sent to Notes & Clipboard in Pomeveil')
 });
 action('upload',async()=>{
  const files=Array.from(el('files').files);
@@ -176,7 +176,7 @@ action('upload',async()=>{
    el('upload').textContent='Sending '+(done+1)+' of '+files.length+'…';
    await call('/upload/'+encodeURIComponent(file.name),'PUT',file,'application/octet-stream');done++
   }
-  el('files').value='';feedback('Sent to File Sharing in Orchard')
+  el('files').value='';feedback('Sent to File Sharing in Pomeveil')
  }catch(e){throw Error(done+' sent. '+e.message)}
  finally{el('upload').textContent='Send Files'}
 });

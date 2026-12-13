@@ -1,6 +1,7 @@
 mod ancs;
 mod backend;
 mod bluetooth;
+mod cloud;
 mod devices;
 mod monitor;
 mod share;
@@ -13,7 +14,7 @@ use gtk::{Align, Box as Row, gdk, gio, glib, prelude::*};
 use std::path::PathBuf;
 use ui::*;
 
-const PAGES: [&str; 8] = [
+const PAGES: [&str; 9] = [
     "Overview",
     "My Devices",
     "File Sharing",
@@ -22,6 +23,7 @@ const PAGES: [&str; 8] = [
     "Safari",
     "AirPods",
     "Settings",
+    "iCloud",
 ];
 fn path(key: &str) -> PathBuf {
     glib::user_data_dir().join("orchard").join(key)
@@ -362,6 +364,7 @@ fn build(app: &gtk::Application, background: bool) {
             "File Sharing" => tools::files(&win, &sharing),
             "Clipboard" | "Notes" => tools::editor(name == "Notes", &win, &sharing),
             "Safari" => tools::browser(&sharing),
+            "iCloud" => cloud::page_content(),
             _ => preferences(),
         };
         stack.add_named(&scrolled(&content), Some(name));
@@ -387,7 +390,7 @@ fn build(app: &gtk::Application, background: bool) {
     keys.connect_key_pressed(move |_, key, _, mods| {
         if mods.contains(gdk::ModifierType::CONTROL_MASK)
             && let Some(i) = key.to_unicode().and_then(|c| c.to_digit(10))
-            && (1..=8).contains(&i)
+            && (1..=PAGES.len() as u32).contains(&i)
             && let Some(s) = weak.upgrade()
         {
             s.set_visible_child_name(PAGES[i as usize - 1]);
@@ -404,7 +407,7 @@ fn build(app: &gtk::Application, background: bool) {
                 let Some(w) = weak.upgrade() else { return };
                 for (class, active) in [
                     ("short", height < 710),
-                    ("narrow", width < 880),
+                    ("narrow", width < 935),
                     ("wide", width > 1250 && height > 815),
                 ] {
                     if active {
@@ -413,7 +416,7 @@ fn build(app: &gtk::Application, background: bool) {
                         w.remove_css_class(class)
                     }
                 }
-                brand.set_visible(width >= 880);
+                brand.set_visible(width >= 935);
             });
         }
     });

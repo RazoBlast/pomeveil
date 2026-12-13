@@ -55,6 +55,15 @@ pub fn icon(name: &str, size: i32) -> gtk::Image {
         "AirPods" => {
             r#"<path d="M6 12a4.5 4.5 0 1 1 4-4.5V19a2 2 0 0 1-4 0Zm12 0a4.5 4.5 0 1 0-4-4.5V19a2 2 0 0 0 4 0ZM5 7h1m12 0h1"/>"#
         }
+        "iCloud" => {
+            r#"<path d="M7 18.5h11a4.5 4.5 0 0 0 .3-9A6.5 6.5 0 0 0 5.8 9a4.8 4.8 0 0 0 1.2 9.5Z"/>"#
+        }
+        "Calendar" => {
+            r#"<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M7 14h2m3 0h2m-7 3h2"/>"#
+        }
+        "Contacts" => {
+            r#"<rect x="3" y="3" width="17" height="18" rx="3"/><circle cx="11.5" cy="10" r="3"/><path d="M6.5 18a5.5 5.5 0 0 1 10 0M20 8h2m-2 4h2m-2 4h2"/>"#
+        }
         "Settings" => {
             r#"<circle cx="12" cy="12" r="3.2"/><path d="M10 2h4l.7 2.7 1.8 1 2.7-.6 2 3.5-2 2V13l2 2-2 3.5-2.7-.5-1.8 1-.7 3h-4l-.7-3-1.8-1-2.7.5-2-3.5 2-2v-2.4l-2-2 2-3.5 2.7.6 1.8-1Z"/>"#
         }

@@ -84,8 +84,8 @@
 .panel {padding:26px;}
 .secondary {font-size:15px;color:var(--sub);line-height:1.4;}
 .orchard .item {padding:11px 18px;border-radius:13px;}
-.orchard entry,.orchard textview,.orchard textview text,.orchard dropdown button {color:var(--ink);background:var(--bg);}
-.orchard textview,.orchard entry,.orchard dropdown button {border:1px solid var(--line);border-radius:10px;padding:12px;}
+.orchard .cloud-secret,.orchard entry,.orchard textview,.orchard textview text,.orchard dropdown button {color:var(--ink);background:var(--bg);}
+.orchard .cloud-secret,.orchard textview,.orchard entry,.orchard dropdown button {border:1px solid var(--line);border-radius:10px;padding:12px;}
 .orchard dropdown button {background:var(--surface);}
 .orchard .error {color:var(--ink);}
 .base {background:var(--bg);}

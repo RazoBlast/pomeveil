@@ -4,7 +4,7 @@ Orchard is a native Rust and GTK4 desktop app for Linux. Device discovery runs l
 
 ## Using Orchard
 
-Launch **Orchard** from the application menu or run `~/.local/bin/orchard`. On Hyprland the middle window control hides the app. Launch it again to bring it back. Ctrl+1 through Ctrl+8 navigate the top bar.
+Launch **Orchard** from the application menu or run `~/.local/bin/orchard`. On Hyprland the middle window control hides the app. Launch it again to bring it back. Ctrl+1 through Ctrl+9 navigate the top bar.
 
 Open **My Devices → Live Connections**. Orchard checks USB and Bluetooth separately when the window opens and every eight seconds while mapped. **Refresh** starts an immediate check. Slow checks run off the GTK thread and never overlap on the same connection type. Device polling pauses while the window is hidden. Notification forwarding runs separately.
 
@@ -26,6 +26,18 @@ The upper-right banners use Wayland layer shell directly on Hyprland. No desktop
 To test, close the main window and trigger a fresh Reminder on the iPhone. Check the banner in the top right. For calls, let a second phone ring the paired iPhone and end the call at the source. The call banner should disappear. The isolated renderer test `cargo test --locked wayland_preview -- --ignored` displays two labeled previews without Bluetooth.
 
 The implementation follows [Apple’s ANCS specification](https://developer.apple.com/library/archive/documentation/CoreBluetooth/Reference/AppleNotificationCenterServiceSpecification/Specification/Specification.html), the [BlueZ GATT API](https://bluez.readthedocs.io/en/latest/gatt-api/) and the [Wayland layer shell protocol](https://wayland.app/protocols/wlr-layer-shell-unstable-v1).
+
+## Calendar and Contacts
+
+Open **iCloud** with Ctrl+9. Use your Apple Account email and an [app-specific password](https://support.apple.com/en-us/102654). Apple requires two-factor authentication. Enter the generated password only in Orchard. Click **Connect & Sync** to start a two-way sync with existing iCloud calendars and address books. Create new collections on an Apple device or iCloud.com.
+
+Each email address starts with a separate local copy. **Sync Now** runs both services. The optional **Every 15 minutes** switch works in the tray after a successful sync. Errors pause automatic sync. One collection can finish even if another fails. Disconnect stops future syncs and clears the account fields. Quitting also ends the session. Reconnect after restarting Orchard. No password is written to the sync config on disk.
+
+**Open Folder** shows a directory per collection under `$XDG_DATA_HOME/orchard/icloud/<account hash>/calendar` or `contacts`. Local files and sync metadata stay on disk after disconnect. These are private user files, stored without additional encryption. The list previews the first event of a recurring series. Use a vdir-compatible editor to create or edit local `.ics` and `.vcf` files inside the corresponding collection.
+
+**Edits and deletions propagate in both directions.** Keep backups outside the sync folders. Never use the local folders as a temporary export or remove files to free space while syncing. If an item changes on both sides, Orchard reports the affected filename and leaves both versions for manual review. Save copies outside the sync folders, reconcile the contents while preserving the UID, and retry. A deletion on one side combined with edits on the other can restore the edited entry. Orchard does not force deletion of an emptied collection.
+
+The Rust interface runs a private [vdirsyncer worker](https://vdirsyncer.pimutils.org/en/stable/tutorials/icloud.html) in the project’s `.sync-env` directory. The install script provisions it. For a development checkout run `python3 -m venv .sync-env` and `.sync-env/bin/python -m pip install -r sync-requirements.txt` before using iCloud. Keep that directory at its build-time location. To run the two-way integration test locally, create `python3 -m venv target/sync-test`, install `target/sync-test/bin/pip install radicale==3.9.3`, and run `.sync-env/bin/python -B tests/dav.py`. It starts a disposable loopback DAV server with test records.
 
 ## Sharing with Safari
 

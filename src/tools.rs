@@ -310,13 +310,18 @@ pub fn editor(notes: bool, win: &gtk::ApplicationWindow, sharing: &Sharing) -> R
 fn confirm_note_close(win: &gtk::ApplicationWindow, buf: &gtk::TextBuffer) {
     let buf = buf.downgrade();
     let pending = Rc::new(Cell::new(false));
-    win.connect_close_request(move |win| {
+    let quit = gio::SimpleAction::new("quit", None);
+    let window = win.downgrade();
+    quit.connect_activate(move |_, _| {
+        let Some(win) = window.upgrade() else { return };
         if !buf.upgrade().is_some_and(|buf| buf.is_modified()) {
-            return glib::Propagation::Proceed;
+            win.destroy();
+            return;
         }
         if pending.replace(true) {
-            return glib::Propagation::Stop;
+            return;
         }
+        win.present();
         let dialog = gtk::AlertDialog::builder()
             .message("Discard unsaved note changes?")
             .detail("Any changes since the last save will be lost.")
@@ -327,7 +332,7 @@ fn confirm_note_close(win: &gtk::ApplicationWindow, buf: &gtk::TextBuffer) {
         dialog.set_default_button(0);
         let parent = win.downgrade();
         let pending = pending.clone();
-        dialog.choose(Some(win), gio::Cancellable::NONE, move |result| {
+        dialog.choose(Some(&win), gio::Cancellable::NONE, move |result| {
             pending.set(false);
             if matches!(result, Ok(1))
                 && let Some(win) = parent.upgrade()
@@ -335,7 +340,15 @@ fn confirm_note_close(win: &gtk::ApplicationWindow, buf: &gtk::TextBuffer) {
                 win.destroy();
             }
         });
-        glib::Propagation::Stop
+    });
+    win.add_action(&quit);
+    win.connect_close_request(move |win| {
+        if win.hides_on_close() {
+            glib::Propagation::Proceed
+        } else {
+            quit.activate(None);
+            glib::Propagation::Stop
+        }
     });
 }
 pub fn browser(sharing: &Sharing) -> Row {

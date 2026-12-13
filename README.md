@@ -6,7 +6,7 @@ Orchard is a native Rust and GTK4 desktop app for Linux. Device discovery runs l
 
 Launch **Orchard** from the application menu or run `~/.local/bin/orchard`. On Hyprland the middle window control hides the app. Launch it again to bring it back. Ctrl+1 through Ctrl+8 navigate the top bar.
 
-Open **My Devices → Live Connections**. Orchard checks USB and Bluetooth separately when the window opens and every eight seconds while mapped. **Refresh** starts an immediate check. Slow checks run off the GTK thread and never overlap on the same connection type. Closing the app stops monitoring. There is no background service yet.
+Open **My Devices → Live Connections**. Orchard checks USB and Bluetooth separately when the window opens and every eight seconds while mapped. **Refresh** starts an immediate check. Slow checks run off the GTK thread and never overlap on the same connection type. Device polling pauses while the window is hidden. Notification forwarding runs separately.
 
 Run `orchard --status` to check both sources once without a display. It prints connected device names and available readings, never saves a device inventory, and returns a nonzero exit code if either source reports an error. No connected hardware is a valid result.
 
@@ -14,6 +14,18 @@ Run `orchard --status` to check both sources once without a display. It prints c
 - **Bluetooth iPhones** — Orchard recognizes connected Apple phones by vendor and phone class or icon, even when renamed. When the vendor ID is missing, Orchard also recognizes phones offering the Apple Notification Center Service (ANCS). This check reads service identifiers without subscribing to notifications. An iPhone name or alias is a fallback when metadata is incomplete. These signals identify likely devices for display only. Paired but disconnected phones stay off the live list. If BlueZ omits the battery percentage, Orchard requests the standard Bluetooth LE Battery Level from the same connected, bonded iPhone. A failed read leaves the percentage unavailable. Exact model and iOS readings still use USB. USB and Bluetooth are shown separately.
 - **AirPods** — Connect them in your system Bluetooth settings. Orchard checks connected BlueZ devices whose Bluetooth name or alias contains “AirPods”. This is a name match, not hardware authentication. It shows a single device percentage only when BlueZ publishes one. Separate earbud and case batteries, automatic switching and noise control are not implemented.
 - **Local Profiles** — The supplied inventory seeds editable profiles. **Add Device** saves a label on this computer. Profiles are never matched to hardware by name. Overview prioritizes up to three live connections and otherwise shows profiles. Deleting a profile leaves system pairing alone.
+
+## iPhone notifications and incoming calls
+
+Run `orchard --daemon` to start detached, or `orchard --background` to stay attached to a terminal. With a StatusNotifier tray such as Waybar, closing the window leaves Orchard running. Click its tray icon or run `orchard` to reopen it. Use **Quit Orchard** or Ctrl+Q to exit. Without a tray watcher, Orchard opens a window and Close exits.
+
+**Settings → iPhone notifications** is enabled by default. With one bonded iPhone connected over Bluetooth LE, allow notification sharing on the phone and look for **Listening for new iPhone notifications and calls**. The listener retries after the phone reconnects. Orchard skips pre-existing alerts and keeps previews in memory only. Turn off sharing in Orchard before sharing your desktop if you need privacy.
+
+The upper-right banners use Wayland layer shell directly on Hyprland. No desktop notification daemon, Mac, or iPhone app is needed. New alerts appear for eight seconds. **×** hides a banner locally. Incoming calls take priority and show the actions iOS offers. Initials come from the supplied title. Call audio remains on the phone or its selected audio device.
+
+To test, close the main window and trigger a fresh Reminder on the iPhone. Check the banner in the top right. For calls, let a second phone ring the paired iPhone and end the call at the source. The call banner should disappear. The isolated renderer test `cargo test --locked wayland_preview -- --ignored` displays two labeled previews without Bluetooth.
+
+The implementation follows [Apple’s ANCS specification](https://developer.apple.com/library/archive/documentation/CoreBluetooth/Reference/AppleNotificationCenterServiceSpecification/Specification/Specification.html), the [BlueZ GATT API](https://bluez.readthedocs.io/en/latest/gatt-api/) and the [Wayland layer shell protocol](https://wayland.app/protocols/wlr-layer-shell-unstable-v1).
 
 ## Sharing with Safari
 

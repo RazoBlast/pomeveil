@@ -1,9 +1,11 @@
+mod ancs;
 mod backend;
 mod bluetooth;
 mod devices;
 mod monitor;
 mod share;
 mod tools;
+mod tray;
 mod ui;
 mod usb;
 use backend::{Device, Scan};
@@ -260,6 +262,7 @@ fn preferences() -> Row {
     line.append(&s);
     area.append(&line);
     p.append(&area);
+    p.append(&ancs::settings());
     let about = panel();
     about.append(&art("Orchard", 66));
     let title = label("Orchard", "section");
@@ -269,7 +272,7 @@ fn preferences() -> Row {
     p.append(&about);
     p
 }
-fn build(app: &gtk::Application) {
+fn build(app: &gtk::Application, background: bool) {
     if let Some(win) = app
         .active_window()
         .or_else(|| app.windows().into_iter().next())
@@ -414,9 +417,34 @@ fn build(app: &gtk::Application) {
             });
         }
     });
-    win.present();
+    let tray_ready = tray::install(&win);
+    if !background || !tray_ready {
+        win.present();
+    }
 }
 fn main() -> glib::ExitCode {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--daemon")
+    {
+        use std::process::{Command, Stdio};
+        let child = std::env::current_exe().and_then(|exe| {
+            Command::new("setsid")
+                .arg(exe)
+                .arg("--background")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+        });
+        return match child {
+            Ok(_) => glib::ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("Cannot launch Orchard: {e}");
+                glib::ExitCode::FAILURE
+            }
+        };
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == "--status")
@@ -429,8 +457,28 @@ fn main() -> glib::ExitCode {
     }
     let app = gtk::Application::builder()
         .application_id("io.orchard.Desktop")
+        .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
         .build();
-    app.connect_activate(build);
+    app.add_main_option(
+        "background",
+        glib::Char::from(0),
+        glib::OptionFlags::NONE,
+        glib::OptionArg::None,
+        "Start in the system tray",
+        None,
+    );
+    app.connect_startup(|app| app.set_accels_for_action("win.quit", &["<Primary>q"]));
+    app.connect_activate(|app| build(app, false));
+    app.connect_command_line(|app, command| {
+        if command.options_dict().contains("background") {
+            if !command.is_remote() {
+                build(app, true);
+            }
+        } else {
+            app.activate();
+        }
+        glib::ExitCode::SUCCESS
+    });
     app.run()
 }
 

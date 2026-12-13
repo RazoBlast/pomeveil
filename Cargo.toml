@@ -17,6 +17,12 @@ tempfile = "3"
 time = "0.3"
 tokio-util = { version = "0.7", features = ["io"] }
 url = "2"
+ksni = { version = "0.3", features = ["blocking"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client","staging","unstable"] }
+pangocairo = "0.22"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+rustix = { version = "1", features = ["event","fs"] }
 
 [profile.dev]
 debug = 0

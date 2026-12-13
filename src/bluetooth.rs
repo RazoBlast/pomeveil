@@ -7,13 +7,13 @@ use gtk::{
 };
 use std::collections::BTreeMap;
 
-type Properties = BTreeMap<String, Variant>;
-type Interfaces = BTreeMap<String, Properties>;
-type Objects = BTreeMap<ObjectPath, Interfaces>;
-const ANCS_UUID: &str = "7905f431-b5ce-4e99-a40f-4b1e122d00d0";
+pub(crate) type Properties = BTreeMap<String, Variant>;
+pub(crate) type Interfaces = BTreeMap<String, Properties>;
+pub(crate) type Objects = BTreeMap<ObjectPath, Interfaces>;
+pub(crate) const ANCS_UUID: &str = "7905f431-b5ce-4e99-a40f-4b1e122d00d0";
 const BATTERY_SERVICE: &str = "0000180f-0000-1000-8000-00805f9b34fb";
 const BATTERY_LEVEL: &str = "00002a19-0000-1000-8000-00805f9b34fb";
-const CHARACTERISTIC: &str = "org.bluez.GattCharacteristic1";
+pub(crate) const CHARACTERISTIC: &str = "org.bluez.GattCharacteristic1";
 const REPLY: &str = "(a{oa{sa{sv}}})";
 
 pub fn scan() -> Scan {
@@ -120,7 +120,7 @@ fn parse_with_battery(reply: &Variant, mut read: impl FnMut(&str) -> Option<u8>)
         .collect())
 }
 
-fn phone_class(props: &Properties) -> Option<bool> {
+pub(crate) fn phone_class(props: &Properties) -> Option<bool> {
     let major = props
         .get("Class")
         .and_then(Variant::get::<u32>)

@@ -27,7 +27,7 @@ pub struct Device {
 
 pub type Scan = Result<Vec<Device>, String>;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Usb,
     Bluetooth,
@@ -74,31 +74,6 @@ impl Device {
             (None, _) => "Battery unavailable".into(),
         }
     }
-}
-
-pub fn status() -> bool {
-    let mut healthy = true;
-    for source in Source::ALL {
-        let label = source.label();
-        match source.scan() {
-            Ok(devices) if devices.is_empty() => println!("{label}  {}", source.idle()),
-            Ok(devices) => {
-                for d in devices {
-                    let fields = [d.name.as_str(), &d.detail(), &d.level()]
-                        .into_iter()
-                        .filter(|v| !v.is_empty())
-                        .collect::<Vec<_>>()
-                        .join(" · ");
-                    println!("{label}  {fields}");
-                }
-            }
-            Err(problem) => {
-                eprintln!("{label}  {problem}");
-                healthy = false;
-            }
-        }
-    }
-    healthy
 }
 
 #[cfg(test)]

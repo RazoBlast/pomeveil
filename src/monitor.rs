@@ -24,6 +24,9 @@ pub struct Monitor {
     pub airpods: Row,
     pub phones: Row,
     refresh: gtk::Button,
+    reconnect: gtk::Button,
+    reconnect_status: gtk::Label,
+    requesting: Cell<bool>,
     window: glib::WeakRef<gtk::ApplicationWindow>,
 }
 
@@ -39,6 +42,9 @@ impl Monitor {
             airpods: col(12),
             phones: col(8),
             refresh: action("Refresh", "link"),
+            reconnect: action("Reconnect battery", "link"),
+            reconnect_status: copy(""),
+            requesting: Cell::new(false),
             window: window.downgrade(),
         });
         monitor
@@ -51,6 +57,24 @@ impl Monitor {
             if let Some(m) = weak.upgrade() {
                 m.render();
             }
+        });
+        monitor.reconnect.set_tooltip_text(Some("Request a Bluetooth Low Energy connection for up to 60 seconds. Your laptop name may be visible nearby."));
+        monitor.reconnect_status.set_visible(false);
+        let weak = Rc::downgrade(&monitor);
+        monitor.reconnect.connect_clicked(move |_|{
+            let Some(m)=weak.upgrade() else{return};
+            if m.requesting.replace(true){return;}
+            m.reconnect.set_sensitive(false);
+            m.reconnect_status.set_text("Requesting Low Energy for up to 60 seconds. Open Settings → Bluetooth on your iPhone.");
+            m.reconnect_status.set_visible(true);
+            glib::spawn_future_local(async move{
+                let status=crate::bluetooth::reconnect::request().await;
+                m.requesting.set(false);
+                m.reconnect.set_sensitive(true);
+                m.reconnect_status.set_text(status);
+                m.render();
+                m.poll();
+            });
         });
         monitor.cards.set_homogeneous(true);
         monitor.cards.set_visible(false);
@@ -71,7 +95,10 @@ impl Monitor {
             let Some(m) = weak.upgrade() else {
                 return glib::ControlFlow::Break;
             };
-            if m.window.upgrade().is_some_and(|w| w.is_mapped()) {
+            if crate::island::enabled()
+                || crate::island::battery_rules().enabled
+                || m.window.upgrade().is_some_and(|w| w.is_mapped())
+            {
                 m.poll()
             }
             glib::ControlFlow::Continue
@@ -82,8 +109,12 @@ impl Monitor {
 
     pub fn header(&self) -> Row {
         let title = section("Live Connections");
+        title.append(&self.reconnect);
         title.append(&self.refresh);
-        title
+        let header = col(6);
+        header.append(&title);
+        header.append(&self.reconnect_status);
+        header
     }
 
     fn feed(&self, source: Source) -> &Feed {
@@ -93,7 +124,7 @@ impl Monitor {
         }
     }
 
-    fn poll(self: &Rc<Self>) {
+    pub fn poll(self: &Rc<Self>) {
         self.refresh.set_sensitive(false);
         for source in Source::ALL {
             if self.feed(source).busy.replace(true) {
@@ -105,6 +136,7 @@ impl Monitor {
                     .await
                     .unwrap_or_else(|_| Err("Discovery stopped unexpectedly. Try Refresh.".into()));
                 let Some(m) = weak.upgrade() else { return };
+                crate::island::devices(source, &result);
                 let feed = m.feed(source);
                 feed.busy.set(false);
                 if feed.last.borrow().as_ref() != Some(&result) {
@@ -125,6 +157,7 @@ impl Monitor {
         let percentage = self.percentage.is_active();
         let mut count = 0;
         let mut notices = Vec::new();
+        let mut missing = 0;
         for source in Source::ALL {
             let result = self.feed(source).last.borrow();
             let note = match result.as_ref() {
@@ -133,6 +166,12 @@ impl Monitor {
                 Some(Ok(found)) if found.is_empty() => source.idle(),
                 Some(Ok(found)) => {
                     for device in found {
+                        if source == Source::Bluetooth
+                            && device.kind == Kind::IPhone
+                            && device.battery.is_none()
+                        {
+                            missing += 1;
+                        }
                         self.devices.append(&line(source, device, percentage));
                         if device.kind == Kind::AirPods {
                             self.airpods.append(&line(source, device, percentage));
@@ -169,6 +208,11 @@ impl Monitor {
             detail.append(&message);
             status.append(&detail);
             notices.push(status);
+        }
+        self.reconnect
+            .set_visible(missing == 1 || self.requesting.get());
+        if missing != 1 && !self.requesting.get() {
+            self.reconnect_status.set_visible(false);
         }
         for status in notices {
             self.devices.append(&status);

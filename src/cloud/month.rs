@@ -126,6 +126,7 @@ impl Month {
     }
 
     pub fn set_root(self: &Rc<Self>, root: Option<PathBuf>) {
+        watch_root(root.clone());
         if self.root.borrow().as_ref() != root.as_ref() {
             self.date.replace(today());
         }
@@ -324,4 +325,112 @@ pub fn check_grid() {
     assert_eq!(view.date.borrow().month(), 2);
     reset.emit_clicked();
     assert_eq!(view.date.borrow().day_of_year(), today().day_of_year());
+}
+thread_local! {
+    static ACTIVE: RefCell<Option<PathBuf>>=const{RefCell::new(None)};
+}
+fn watch_root(root: Option<PathBuf>) {
+    ACTIVE.with(|p| p.replace(root));
+}
+
+pub(super) fn watch_events(root: Option<PathBuf>) {
+    watch_root(root);
+    glib::spawn_future_local(async move {
+        let mut seen = std::collections::HashSet::<(i64, String)>::new();
+        loop {
+            glib::timeout_future(std::time::Duration::from_secs(10)).await;
+            let Some(root) = ACTIVE
+                .with_borrow(Clone::clone)
+                .filter(|_| crate::island::enabled())
+            else {
+                continue;
+            };
+            let now = today();
+            let Ok(end) = now.add_minutes(10) else {
+                continue;
+            };
+            let mut months = vec![(now.year(), now.month())];
+            if end.month() != now.month() {
+                months.push((end.year(), end.month()));
+            }
+            for (year, month) in months {
+                let path = root.join("calendar");
+                let Ok(Some(data)) = gio::spawn_blocking(move || load(path, year, month)).await
+                else {
+                    continue;
+                };
+                if !ACTIVE.with_borrow(|v| v.as_ref() == Some(&root)) {
+                    break;
+                }
+                let zone = glib::TimeZone::local();
+                let now = today().to_unix();
+                seen.retain(|(t, _)| *t > now);
+                for event in data["days"]
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|ds| ds.values())
+                    .filter_map(Value::as_array)
+                    .flatten()
+                {
+                    let Some(start) = event["sort"]
+                        .as_str()
+                        .filter(|v| !v.is_empty())
+                        .and_then(|s| glib::DateTime::from_iso8601(s, Some(&zone)).ok())
+                    else {
+                        continue;
+                    };
+                    let time = start.to_unix();
+                    let title = event["title"].as_str().unwrap_or("Calendar event");
+                    if (1..=600).contains(&(time - now)) && seen.insert((time, title.into())) {
+                        crate::island::calendar(
+                            title.into(),
+                            format!("Calendar · {}", format(&start, "%H:%M")),
+                        );
+                    }
+                }
+            }
+            glib::timeout_future(std::time::Duration::from_secs(110)).await;
+        }
+    });
+}
+
+pub(crate) async fn agenda(tomorrow: bool) -> String {
+    let Some(root) = ACTIVE.with_borrow(Clone::clone) else {
+        return "Select a synced calendar first.".into();
+    };
+    let day = today().add_days(i32::from(tomorrow)).unwrap();
+    let (year, month) = (day.year(), day.month());
+    let Ok(Some(data)) =
+        gio::spawn_blocking(move || load(root.join("calendar"), year, month)).await
+    else {
+        return "Couldn’t read your calendar.".into();
+    };
+    let Some(events) = data["days"][day.day_of_month().to_string()]
+        .as_array()
+        .filter(|v| !v.is_empty())
+    else {
+        return "No events scheduled for that day.".into();
+    };
+    let first = events
+        .iter()
+        .take(3)
+        .map(|e| {
+            format!(
+                "{} {}",
+                e["time"].as_str().unwrap_or(""),
+                e["title"].as_str().unwrap_or("Event")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(". ");
+    format!(
+        "{} on {}. {}",
+        if events.len() == 1 {
+            "One event".to_owned()
+        } else {
+            format!("{} events", events.len())
+        },
+        format(&day, "%A"),
+        first
+    )
 }

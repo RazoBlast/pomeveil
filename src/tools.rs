@@ -33,7 +33,7 @@ fn local_file_path(file: &gio::File) -> Option<PathBuf> {
     let path = file.path()?;
     (path.file_name().is_some() && path.is_file()).then_some(path)
 }
-pub fn files(win: &gtk::ApplicationWindow, sharing: &Sharing) -> Row {
+pub fn files(win: &gtk::ApplicationWindow, stack: &gtk::Stack, sharing: &Sharing) -> Row {
     let p = page();
     let area = panel();
     let title = label("Drop files here", "section");
@@ -44,6 +44,12 @@ pub fn files(win: &gtk::ApplicationWindow, sharing: &Sharing) -> Row {
     hint.set_halign(Align::Center);
     let choose = action("Choose Files", "primary");
     choose.set_halign(Align::Center);
+    let picker = choose.downgrade();
+    crate::quick::register(win, stack, "choose", move || {
+        if let Some(b) = picker.upgrade() {
+            b.emit_clicked();
+        }
+    });
     area.append(&icon("File Sharing", 44));
     area.append(&title);
     area.append(&hint);
@@ -215,20 +221,33 @@ pub(crate) fn confirm_note_close(win: &gtk::ApplicationWindow, buf: &gtk::TextBu
         }
     });
 }
-pub fn browser(sharing: &Sharing) -> Row {
+pub fn browser(win: &gtk::ApplicationWindow, stack: &gtk::Stack, sharing: &Sharing) -> Row {
     let p = page();
+    p.add_css_class("safari");
+    let group = col(9);
+    group.append(&label("Open a Link", "group-heading"));
     let area = panel();
-    area.append(&label("Open a Link", "section"));
-    area.append(&copy(
-        "Send a link to the connected Safari page, or scan a link QR directly with your iPhone.",
-    ));
     let field = gtk::Entry::builder()
-        .placeholder_text("https://example.com")
+        .placeholder_text("Enter a website address")
+        .input_purpose(gtk::InputPurpose::Url)
+        .hexpand(true)
         .build();
-    area.append(&field);
-    let actions = row(10);
+    field.update_property(&[gtk::accessible::Property::Label("Website address")]);
+    let entry = field.downgrade();
+    crate::quick::register(win, stack, "link", move || {
+        if let Some(e) = entry.upgrade() {
+            e.grab_focus();
+            e.select_region(0, -1);
+        }
+    });
+    let address = row(10);
+    address.add_css_class("address");
+    address.append(&icon("Safari", 19));
+    address.append(&field);
+    area.append(&address);
+    let actions = row(9);
     let local = action("Open on Linux", "soft");
-    let qr = action("Link QR", "soft");
+    let qr = action("Show QR Code", "soft");
     let send = action("Send to Safari", "primary");
     actions.append(&local);
     actions.append(&spacer());
@@ -241,9 +260,31 @@ pub fn browser(sharing: &Sharing) -> Row {
     preview.set_visible(false);
     area.append(&msg);
     area.append(&preview);
-    p.append(&area);
-    p.append(sharing.tabs());
-    p.append(&copy("To share a Safari tab group, use Copy Links in Safari. Paste the links into Pomeveil on your phone and tap Send Tabs."));
+    group.append(&area);
+    group.append(&copy(
+        "Use Connect to send links to Safari, or scan a QR code with your iPhone.",
+    ));
+    p.append(&group);
+    let tabs = col(9);
+    tabs.append(&label("Tabs from Safari", "group-heading"));
+    let inbox = panel();
+    inbox.add_css_class("tab-inbox");
+    let empty = col(9);
+    empty.add_css_class("empty-tabs");
+    empty.set_halign(Align::Center);
+    empty.append(&icon("tabs", 32));
+    empty.append(&label("No shared tabs", "card-title"));
+    sharing
+        .tabs()
+        .bind_property("visible", &empty, "visible")
+        .invert_boolean()
+        .sync_create()
+        .build();
+    inbox.append(&empty);
+    inbox.append(sharing.tabs());
+    tabs.append(&inbox);
+    tabs.append(&copy("In Safari, choose Copy Links for a tab group. Paste the links into Pomeveil on your iPhone and tap Send Tabs."));
+    p.append(&tabs);
     let btn = send.downgrade();
     field.connect_activate(move |_| {
         if let Some(b) = btn.upgrade() {

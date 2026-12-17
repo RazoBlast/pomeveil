@@ -1,35 +1,181 @@
 # Pomeveil
 
-Pomeveil is a native Rust and GTK4 desktop app for Linux. Device discovery runs locally without a Mac or an Apple account.
+Use your iPhone from a Linux desktop. Check the battery, see incoming calls, control playback, share a file through Safari, or browse a calendar offline. Pomeveil runs locally in Rust and GTK 4. You can start without a Mac, an iPhone app or an Apple account.
 
-## Using Pomeveil
+[Install](#install) · [Quick Actions](#quick-actions) · [Headless commands](#headless-commands) · [Battery alerts](#battery-notifications) · [Troubleshooting](#troubleshooting) · [Development](#development)
 
-Launch **Pomeveil** from the application menu or run `~/.local/bin/pomeveil`. On Hyprland the middle window control hides the app. Launch it again to bring it back. Ctrl+1 through Ctrl+9 navigate the top bar.
+![Settings in dark mode with a purple accent and battery controls](docs/settings.png)
 
-Open **My Devices → Live Connections**. Pomeveil checks USB and Bluetooth separately when the window opens and every eight seconds while mapped. **Refresh** starts an immediate check. Slow checks run off the GTK thread and never overlap on the same connection type. Device polling pauses while the window is hidden. Notification forwarding runs separately.
+## Install
 
-Run `pomeveil --status` to check both sources once without a display. It prints connected device names and available readings, never saves a device inventory, and returns a nonzero exit code if either source reports an error. No connected hardware is a valid result.
+For a fresh checkout, use Git, stable Rust, GTK 4.20 or later, pkg-config, a C/C++ toolchain, CMake and SVG support. On Arch the build packages include `base-devel`, `gtk4`, `pkgconf`, `cmake` and `librsvg`. The installer also needs Python with venv and pip, curl and an internet connection.
+
+```sh
+git clone --branch Development https://github.com/razoblast/pomeveil.git
+cd pomeveil
+sh install.sh
+~/.local/bin/pomeveil
+```
+
+The installer builds a release, prepares the calendar worker, downloads the product images and creates a user-level desktop entry. Keep the checkout in place for the optional tools. Commands below assume `~/.local/bin` is on your PATH. To try just the core app, run `cargo run --locked` from the checkout.
+
+1. **Connect a phone.** Use Linux Bluetooth settings to pair your iPhone, or connect a USB data cable. Open **My Devices → Live Connections**. Bluetooth uses BlueZ and system D-Bus. USB uses libimobiledevice and usbmuxd.
+2. **Try a link.** In **Safari**, enter a web address and choose **Show QR Code**. Scan it with the iPhone camera. The toolbar’s **Connect** button starts the separate setup for two-way Wi-Fi sharing.
+3. **Make it yours.** Use the sun and moon buttons for light and dark modes. In **Settings → Appearance**, choose Graphite, Purple, Pink or Orange. The accent follows both modes. You can also toggle battery percentages, the splash screen and reduced motion.
+
+### Find a feature
+
+| Shortcut | Page | What you can do |
+| --- | --- | --- |
+| Ctrl+1 | Overview | Check connections and open [Quick Actions](#quick-actions) |
+| Ctrl+2 | My Devices | [Inspect devices and edit local profiles](#devices), reconnect battery readings or [mirror your screen](#screen-mirroring) |
+| Ctrl+3 | File Sharing | [Send and receive files over Wi-Fi](#sharing-with-safari) |
+| Ctrl+4 | Notes & Clipboard | [Save a note](#notes-and-storage), compose a temporary clip or use [history](#clipboard-history) |
+| Ctrl+5 | Now Playing | [Control iPhone playback](#now-playing), enable album art and use Linux media keys through MPRIS |
+| Ctrl+6 | Safari | [Make a QR code or exchange links and tab groups](#sharing-with-safari) |
+| Ctrl+7 | AirPods | View connected AirPods, available battery readings and saved profiles |
+| Ctrl+8 | Settings | Set [alerts](#battery-notifications), [Dynamic Island](#dynamic-island), [notifications and calls](#iphone-notifications-and-incoming-calls), [proximity lock](#proximity-lock) and [Aira](#aira) |
+| Ctrl+9 | iCloud | [Sync Calendar and Contacts](#calendar-and-contacts), search local items and [open Drive in Dolphin or Nautilus](#icloud-drive) |
+
+Press **Ctrl+K** to search the expanded sidebar, then **Enter** to open the first result. Use the arrows beside the page title to go back or forward. Narrow windows show icons with shortcut hints.
+
+## Quick Actions
+
+Click the lightning bolt, press **Ctrl+Shift+P** or right-click the tray icon. The first four actions are also on Overview. Use the command names with `pomeveil --action` in a desktop shortcut. For example, `pomeveil --action history` opens the history panel in the existing window or launches Pomeveil.
+
+| Action | Command name | Effect |
+| --- | --- | --- |
+| Choose Files… | `choose` | Open the picker and stage files for review. Click Send Files separately. |
+| Clip Draft | `draft` | Return to the temporary text draft without clearing it. |
+| Clip History | `history` | Open history. **Ctrl+Shift+H** does the same. |
+| Open Link | `link` | Focus the Safari address field. |
+| Now Playing | `music` | Show the current player without starting playback. |
+| Refresh Devices | `refresh` | Open My Devices and rescan. **Ctrl+R** also works. |
+| Connect to Safari… | `connect` | Open the connection dialog. You choose when to start sharing. |
+
+**Tray and exit.** Use `pomeveil --background` to start in the tray or `pomeveil --daemon` to detach from the terminal. Both need a graphical session. With a StatusNotifier tray, Close keeps services running. On Hyprland the middle window control hides the window. Run `pomeveil` again to bring it back. **Ctrl+Q** or **Quit Pomeveil** exits. Without a tray watcher, closing the window exits.
+
+## Clipboard history
+
+Go to **Notes & Clipboard → Clip History** and turn on the switch. History starts off each time you launch Pomeveil. It remembers up to 20 distinct plain-text clips of up to 64 KiB each in memory. Copying the same text moves it to the top. Search matches the entire clip. Expand a row to read the text before copying it.
+
+- Use **Copy again** to restore text to the system clipboard. **+** inserts it at the cursor in your draft. **×** forgets one clip.
+- **Clear All**, switching history off or quitting removes the history. Your draft and the system clipboard are separate. Closing to the tray keeps history active.
+- Pomeveil listens for new clipboard changes reported by GTK. Wayland can restrict changes received while another app has focus. History cannot recover text copied before you enabled it.
+- A clip stays local until you explicitly send it. Pomeveil skips its Drive password and recognized sensitive clipboard formats. Other apps can copy passwords as ordinary text. Turn history off before copying secrets.
+
+[View the orange clipboard panel](docs/history.png) · [View the pink Safari panel](docs/safari.png)
+
+## Battery notifications
+
+Open **Settings → Battery notifications**. The default low warning is 20%. Choose a low threshold from 10% to 50% and a charge target from 60% to 100%. Warnings at 10% and 5% remain active when alerts are on. You can switch charging start and stop messages off separately.
+
+A first low reading can trigger a warning. Small fluctuations around the threshold do not repeat it. A charge target alert requires a reading below the target followed by one at or above it. This setting only changes notifications. The phone controls charging.
+
+Alerts use Dynamic Island or a standalone top-right banner when the island is off. Both require a Wayland compositor with layer shell. Calls take priority. In the tray, either battery alerts or an active island keeps device scans running. Each connection is tracked separately, so a phone connected over both USB and Bluetooth can appear twice. Bluetooth may report a level without charging status. An unavailable reading never counts as zero.
+
+## Headless commands
+
+These commands run before graphical startup. They need the installed runtime libraries and the chosen device backend. They work from a TTY without a display, tray, session bus or running Pomeveil window. The headless monitor performs device discovery and prints readings. Clipboard, desktop banners and interactive sharing require the GUI.
+
+```sh
+pomeveil --help
+pomeveil --headless status
+pomeveil --headless battery --source bluetooth --json
+pomeveil --headless watch --source usb --interval 5 --count 12
+pomeveil --headless alerts --low 25 --target 80 --json
+```
+
+| Command | Output |
+| --- | --- |
+| `status` | One scan with names, models, available OS versions and battery readings. This is the default and is also available as `pomeveil --status`. |
+| `battery` | One scan with names, percentages and charging states. |
+| `watch` | Initial readings, then a snapshot for each source whose results changed, including disconnects and errors. |
+| `alerts` | Battery events, discovery errors and recovery. Reads the saved thresholds at launch. Explicitly requesting this stream works even when desktop alerts are off. Use `--low` (10–50) and `--target` (60–100) to override thresholds for this process only. |
+
+Use `--source all`, `--source usb` or `--source bluetooth`. The default is both. For continuous commands, `--interval` sets the delay between scans in seconds (2–3600, default 8). `--count` limits scans, including silent ones. Press **Ctrl+C** to stop.
+
+With `--json`, each emitted line contains `scan` and a `sources` array. Each source has a label and either `devices`, `alerts` or `error`. An empty device list means discovery succeeded. A missing reading is `null`. Device names can be personal, so review logs before sharing. The following example formats readings for a status bar with jq.
+
+```sh
+pomeveil --headless battery --source bluetooth --json |
+  jq -r '.sources[].devices[]? | select(.battery != null) | "\(.name)  \(.battery)%"'
+```
+
+Exit codes are **0** for success, **1** for a failed source on the final scan or an output failure, and **2** for invalid headless arguments. Human-readable errors go to standard error. JSON keeps source failures alongside successful readings.
+
+## Devices
+
+Open **My Devices → Live Connections**. Pomeveil checks USB and Bluetooth at startup when the window opens, then every eight seconds while visible. **Refresh** starts a check immediately. Scans run off the UI thread, with at most one active scan per source.
+
+The **Jailbreak Compatibility** panel displays model and iOS details for manual review. It does not determine eligibility or modify the device.
 
 - **USB** — Connect an iPhone with a data cable. Pomeveil reads Linux USB descriptors and requests basic metadata in simple mode. For iOS 7 and later, Pomeveil checks the exact USB identifier against the local pairing list. If it matches, Pomeveil uses the libimobiledevice handshake to validate the session and request only battery data. If trust is missing, the session fails or no battery fields are returned, Pomeveil uses simple mode. iOS can restrict readings. Pomeveil never runs the pair or unpair command. A generic iPhone row means only partial information was available. Unknown model identifiers appear as reported.
-- **Bluetooth iPhones** — Pomeveil recognizes connected Apple phones by vendor and phone class or icon, even when renamed. When the vendor ID is missing, Pomeveil also recognizes phones offering the Apple Notification Center Service (ANCS). This check reads service identifiers without subscribing to notifications. An iPhone name or alias is a fallback when metadata is incomplete. These signals identify likely devices for display only. Paired but disconnected phones stay off the live list. If BlueZ omits the battery percentage, Pomeveil requests the standard Bluetooth LE Battery Level from the same connected, bonded iPhone. A failed read leaves the percentage unavailable. Exact model and iOS readings still use USB. USB and Bluetooth are shown separately.
+- **Bluetooth iPhones** — Pomeveil recognizes connected Apple phones by vendor and phone class or icon, even when renamed. When the vendor ID is missing, Pomeveil also recognizes phones offering the Apple Notification Center Service (ANCS). This check reads service identifiers without subscribing to notifications. An iPhone name or alias is a fallback when metadata is incomplete. These signals identify likely devices for display only. Paired but disconnected phones stay off the live list. If BlueZ omits the battery percentage, Pomeveil requests the standard Bluetooth LE Battery Level from the same connected, bonded iPhone. A failed read leaves the percentage unavailable. If the iPhone connects over Bluetooth Classic only, use **My Devices → Live Connections → Reconnect battery** with the phone’s Bluetooth settings open. This requests the Low Energy link for up to 60 seconds, briefly advertising the laptop name and ANCS request. It does not replace the bond or change Bluetooth settings. If the percentage stays unavailable, turn Bluetooth off and back on in iPhone Settings while the request is active and reconnect the laptop. This briefly disconnects other accessories. Keep the existing pairing. If proximity locking is armed, turn it off first to avoid triggering the 30-second timer. Exact model and iOS readings still use USB. USB and Bluetooth are shown separately.
 - **AirPods** — Connect them in your system Bluetooth settings. Pomeveil checks connected BlueZ devices whose Bluetooth name or alias contains “AirPods”. This is a name match, not hardware authentication. It shows a single device percentage only when BlueZ publishes one. Separate earbud and case batteries, automatic switching and noise control are not implemented.
 - **Local Profiles** — The supplied inventory seeds editable profiles. **Add Device** saves a label on this computer. Profiles are never matched to hardware by name. Overview prioritizes up to three live connections and otherwise shows profiles. Deleting a profile leaves system pairing alone.
 
 Use **Settings → Battery percentage** to switch between a number inside the battery and an outlined gauge. A bolt indicates confirmed charging. Unavailable readings stay labeled. The startup animation follows **Show splash screen on startup** and **Reduce motion**.
 
+## Dynamic Island
+
+Go to **Settings → Dynamic Island**. On Hyprland the island opens at the top centre of the active display, 8 logical pixels below the reserved area. It hides at idle. Use **Preview** to test it without an iPhone. Click one of eight positions, drag the diagram, or choose **Drag to position** and move the island itself. Releasing saves the snapped position. Offsets are in logical pixels, positive right and down. Left and right use vertical layouts. Corners, top and bottom use horizontal layouts.
+
+Choose the active monitor, the display at desktop origin (Primary), or a connector. A disconnected selection falls back to the active display. **Respect Waybar** follows the compositor’s reserved margins. Expansion is constrained to the available area. Fullscreen can hide everything, show all activity, or allow calls and battery alerts at 10% or less. Switching the island off restores the standard notification banners.
+
+**Separate notifications** keeps ordinary iPhone alerts in a separate banner while calls still take priority in the island. **Island transparency** changes the island’s own background alpha. The main window and separate banners stay solid. **Animations** controls expansion, collapse and the moving bars during playback. System reduced motion takes precedence.
+
+Click a music pill to expand or collapse it. Only controls offered by the iPhone are available. The island also displays calls, notifications, device changes, charging and battery alerts, and Safari transfer progress measured at the desktop. Calendar alerts use the selected local calendar account or the only saved account at startup. Timed events are checked every two minutes within ten minutes of their start. No additional account credentials are needed. Before screen sharing, turn off notification forwarding, battery notifications and the island if you want to hide activity.
+
+**Volume & brightness** displays changes to the default output and laptop backlight for 1.5 seconds. The meter follows the island orientation and fullscreen policy. Click to dismiss it. Audio uses `pactl subscribe` and `wpctl get-volume` with PipeWire’s PulseAudio compatibility service. Brightness uses the first readable backlight under `/sys/class/backlight`. External monitors controlled over DDC are outside this setting.
+
+## iCloud Drive
+
+Open **iCloud → iCloud Drive → Sign in**. In the separate Alacritty terminal, choose Drive and complete [rclone authentication](https://rclone.org/iclouddrive/) with your Apple Account password and two-factor authentication. The app-specific password used for Calendar and Contacts cannot authenticate Drive. Close the terminal when it finishes. The desktop keyring holds a key for the encrypted rclone configuration in `$XDG_DATA_HOME/pomeveil/drive/rclone.conf`. This configuration contains sensitive account information and persists across restarts. Use **Sign in** again when Apple requires renewed authentication.
+
+**Connect** starts a [WebDAV server](https://rclone.org/commands/rclone_serve_webdav/) bound to 127.0.0.1 on a temporary port. Changes, including deletions, affect iCloud. Turn on **Read only** before connecting if you only need to browse. Choose **Dolphin** or **Nautilus**. Use the username `pomeveil` and the temporary **Local password** shown in Pomeveil. Never give the file manager your Apple password. Avoid saving the temporary password. Pomeveil marks this copy as sensitive. Other clipboard managers may still retain it.
+
+Wait for transfers to finish before **Disconnect** or quitting Pomeveil. Both stop the server and invalidate the temporary password. Hiding Pomeveil in the tray leaves the server running. Open the share from Pomeveil each session because its address changes. Dolphin uses KDE KIO WebDAV and Nautilus needs the GVfs DAV backend (gvfs-dnssd on this machine). No FUSE mount is required.
+
+## Screen Mirroring
+
+On the same trusted Wi-Fi network, choose **My Devices → Screen Mirroring → Start receiver**. On the iPhone, open **Control Center → Screen Mirroring → Pomeveil** and enter the four-digit PIN. The temporary receiver identity and key are renewed each time you start the receiver. [UxPlay](https://github.com/FDH2/UxPlay) receives video in an XWayland window and audio via PulseAudio or PipeWire. Pomeveil uses OpenH264 and GStreamer’s ximagesink with aspect-ratio preservation. It shows the connection stage without saving receiver logs. Protected video may stay black. Discovery uses UxPlay’s built-in mDNS responder. Networks that block multicast or isolate clients may prevent discovery. **Stop receiver** ends the session and advertisement. A new start generates a new code. The receiver stays active in the tray until stopped or Pomeveil quits.
+
+For a fresh x86-64 Linux checkout run `./setup-desktop.sh` in the project. This verifies and installs rclone and builds UxPlay with CMake and Ninja in the checkout. It needs curl, bsdtar, C/C++ tooling, OpenSSL, libplist, and GStreamer development files, OpenH264, ximagesink, PulseAudio plugins, stdbuf and XWayland. If the libav AAC decoder is missing on Arch, setup extracts gst-libav locally using the package database checksum. Drive sign-in needs Alacritty, openssl, secret-tool and an unlocked Secret Service keyring. Keep the checkout in its build location for `.desktop-tools` and the Hyprlock configuration.
+
+## Proximity lock
+
+**Settings → Proximity lock** is off by default. Enable with exactly one connected bonded iPhone on Hyprland. After observing it connected, Pomeveil requests [Hyprlock](https://wiki.hypr.land/hypr-ecosystem/user/hyprlock/) after 30 seconds of continuous, confirmed Bluetooth disconnection. A reconnect or missing Bluetooth data resets the countdown. This tracks connection status, so it cannot guarantee a physical distance. A powered-off adapter, unavailable BlueZ, or missing bond will not trigger a lock. Keep using your usual manual or idle lock.
+
+Hyprlock uses the Wayland session lock protocol and PAM on your existing session. Reconnecting the phone never unlocks the screen. Authenticate with your Linux password. Before testing, ensure you can log in to a spare TTY as your user. Run `~/.local/bin/pomeveil --disable-proximity` there to disable future triggers. If your own Hyprlock is already active and its prompt is unusable, use its [documented TTY recovery signal](https://manpages.debian.org/unstable/hyprlock/hyprlock.1.en.html#SIGNALS) from that same account. Do not kill the locker.
+
+## Aira
+
+**Settings → Aira** is off by default. Enable it for a separate round waveform button beside Dynamic Island. Click the button to speak. The monochrome assistant panel opens at the top right of the selected display while music and other activity remain on the island. Recording stops after a pause or ten seconds. Click the assistant card to cancel. You can also type a question in Settings. **Fullscreen glow** opens a larger view, dismissed by click or Escape. **Speak answers** controls the English Kokoro voice. The voice engine loads during the request and streams sentence audio to the default PipeWire output. Answers may be spoken aloud, including calendar details.
+
+Try “What’s my phone battery?”, “What's playing?”, “Pause the music”, “Next track” or “What’s on my calendar tomorrow?”. The assistant can use the island’s device and media state and the synced local calendar for today or tomorrow. Playback requests use the controls advertised by the iPhone. Other questions go to a local Qwen3 model that has no shell or device access. Model answers can be wrong.
+
+**Settings → Aira → GPU compute** is off by default. Enable it for Vulkan inference on all three Qwen models. Whisper and Kokoro stay on the CPU. For a new GPU installation use `python3 setup-aira.py --vulkan 0.6B 1.7B 4B` with glslc, the Vulkan loader and a working Vulkan driver. If offload fails, Aira reports it. Turn the switch off to use the separate CPU runtime.
+
+The optional runtime defaults to CPU inference on x86-64 Linux. From the checkout, run `python3 setup-aira.py 0.6B 1.7B 4B` or supply only the desired sizes. Setup needs Python 3.12+, curl, CMake, Ninja and C/C++ compilers. It verifies SHA-256 hashes and installs the tools and models into `.aira` in this checkout. Keep that directory with your build or set `POMEVEIL_AIRA_DIR` to its absolute location. Voice requires PipeWire’s pw-record and pw-play plus FFmpeg. If upgrading from the original file-based voice helper, rerun setup for your chosen size to rebuild the streaming helper. No model server or network is required during use. Recordings, transcriptions and prompts use a private temporary directory for each request, removed after processing. Turning the switch off cancels active work. The installed weights stay on disk.
+
+The local engines are [llama.cpp](https://github.com/ggml-org/llama.cpp), [Whisper tiny.en](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/whisper/tiny.en.html) and [Kokoro](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/kokoro.html) through sherpa-onnx. All three Qwen3 choices use Q4_K_M weights from [Unsloth 0.6B](https://huggingface.co/unsloth/Qwen3-0.6B-GGUF), [Unsloth 1.7B](https://huggingface.co/unsloth/Qwen3-1.7B-GGUF) and [Qwen 4B](https://huggingface.co/Qwen/Qwen3-4B-GGUF).
+
 ## Now Playing
 
-Open **Now Playing** with Ctrl+5. Pomeveil subscribes to [Apple Media Service](https://developer.apple.com/library/archive/documentation/CoreBluetooth/Reference/AppleMediaService_Reference/Specification/Specification.html) only while the page is visible. Connect one bonded iPhone over Bluetooth LE and start playback. The app shows the player, track, artist, album and time when supplied. Long text truncated by the phone ends in an ellipsis. Previous, play or pause, and next are available when the player advertises those commands. The phone keeps its audio output. Media details stay in memory.
+Open **Now Playing** with Ctrl+5. Pomeveil subscribes to [Apple Media Service](https://developer.apple.com/library/archive/documentation/CoreBluetooth/Reference/AppleMediaService_Reference/Specification/Specification.html) when the page is visible or either Dynamic Island or MPRIS is enabled. Connect one bonded iPhone over Bluetooth and start playback. When Apple Media Service is unavailable or supplies no title, Pomeveil can use the phone’s active [Bluetooth Classic player](https://github.com/bluez/bluez/blob/master/doc/org.bluez.MediaPlayer.rst) through BlueZ. The app shows the player, track, artist, album and time when supplied. Long text truncated by the phone ends in an ellipsis. Apple Media Service advertises supported commands. On Bluetooth Classic, Pomeveil requests previous, play, pause and next through the active player, which may reject unsupported commands. The phone keeps its audio output. Pomeveil keeps media details in memory.
+
+**Settings → Now Playing → Linux media controls (MPRIS)** exposes the iPhone as `org.mpris.MediaPlayer2.pomeveil` to apps on your session bus while connected. Check playback with `playerctl -p pomeveil status`. Previous, next, play, pause and play/pause follow the phone’s advertised capabilities. Absolute volume, seeking and rate changes are unavailable.
+
+**Look up album covers** is opt-in. It sends the artist and song title to Apple’s [iTunes Search API](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/UnderstandingSearchResults.html) using the Indian storefront. Pomeveil prefers a matching album, fetches the image over HTTPS and publishes the image URL to MPRIS clients. Other apps may cache that URL or image. If the track is missing or the lookup fails, the music icon remains.
 
 ## iPhone notifications and incoming calls
 
-Run `pomeveil --daemon` to start detached, or `pomeveil --background` to stay attached to a terminal. With a StatusNotifier tray such as Waybar, closing the window leaves Pomeveil running. Click its tray icon or run `pomeveil` to reopen it. Use **Quit Pomeveil** or Ctrl+Q to exit. Without a tray watcher, Pomeveil opens a window and Close exits.
-
 **Settings → iPhone notifications** is enabled by default. With one bonded iPhone connected over Bluetooth LE, allow notification sharing on the phone and look for **Listening for new iPhone notifications and calls**. The listener retries after the phone reconnects. Pomeveil skips pre-existing alerts and keeps previews in memory only. Turn off sharing in Pomeveil before sharing your desktop if you need privacy.
 
-The upper-right banners use Wayland layer shell directly on Hyprland. No desktop notification daemon, Mac, or iPhone app is needed. New alerts appear for eight seconds. **×** hides a banner locally. Incoming calls take priority and show the actions iOS offers. Initials come from the supplied title. Call audio remains on the phone or its selected audio device.
+Banners use Wayland layer shell directly on Hyprland. No desktop notification daemon, Mac, or iPhone app is needed. New alerts appear for eight seconds by default. **×** hides a banner locally. Incoming calls take priority and show the actions iOS offers. Initials come from the supplied title. Call audio remains on the phone or its selected audio device.
 
-To test, close the main window and trigger a fresh Reminder on the iPhone. Check the banner in the top right. For calls, let a second phone ring the paired iPhone and end the call at the source. The call banner should disappear. The isolated renderer test `cargo test --locked wayland_preview -- --ignored` displays two labeled previews without Bluetooth.
+To test, close the main window and trigger a fresh Reminder on the iPhone. Check the island, or the upper-right banner when the island is off. For calls, let a second phone ring the paired iPhone and end the call at the source. The call banner should disappear. The isolated renderer test `cargo test --locked wayland_preview -- --ignored` displays two labeled previews without Bluetooth.
 
 The implementation follows [Apple’s ANCS specification](https://developer.apple.com/library/archive/documentation/CoreBluetooth/Reference/AppleNotificationCenterServiceSpecification/Specification/Specification.html), the [BlueZ GATT API](https://bluez.readthedocs.io/en/latest/gatt-api/) and the [Wayland layer shell protocol](https://wayland.app/protocols/wlr-layer-shell-unstable-v1).
 
@@ -47,7 +193,7 @@ The Rust interface runs a private [vdirsyncer worker](https://vdirsyncer.pimutil
 
 ## Sharing with Safari
 
-For one link, use **Safari → Link QR** and scan it with the iPhone camera. This opens the phone’s default browser and works without a sharing session.
+For one link, use **Safari → Show QR Code** and scan it with the iPhone camera. This opens the phone’s default browser and works without a sharing session.
 
 For two-way sharing, join the same trusted Wi-Fi network on both devices. Pomeveil needs a private IPv4 address reachable from the phone. No Mac, Apple account, USB connection or iOS app is required.
 
@@ -69,12 +215,41 @@ Open **Notes & Clipboard** with Ctrl+4. **Local Note** stores one plain-text not
 
 Data is stored in `$XDG_DATA_HOME/pomeveil` (normally `~/.local/share/pomeveil`). If a profile file or note is unreadable, Pomeveil disables edits for the affected data. Repair or restore the file and reopen the app.
 
+## Troubleshooting
+
+| Symptom | First check |
+| --- | --- |
+| The phone shows up twice | Check the connection labels. USB and Bluetooth are separate readings. |
+| Music works but battery or notifications are missing | Bluetooth Classic can carry track details without a Low Energy link. Check **Share System Notifications** on the phone and **Reconnect battery** in [Devices](#devices). |
+| A song is playing without artwork | Enable artwork lookup in Settings. Some tracks have no matching result. |
+| The island is missing | Try **Settings → Dynamic Island → Preview**. Check the display selection, fullscreen policy and Hyprland session. |
+| History misses copies in other apps | Check the session switch. Wayland can limit what a background window receives. Use Paste in the draft for a manual copy. |
+| The phone cannot reach the sharing page | Check the Wi-Fi network and the selected IPv4 address. A used or expired QR code requires a new session. |
+| A desktop action is unknown after an upgrade | Save drafts and finish active sessions. Quit the older tray instance with Ctrl+Q and launch the updated binary. |
+
 ## Development
 
 Use stable Rust, GTK 4.20 or newer, pkg-config and SVG support. Arch build dependencies include base-devel, cmake, gtk4, pkgconf and librsvg. USB uses libimobiledevice, usbmuxd and coreutils. Bluetooth requires BlueZ and the system D-Bus. No bluetoothctl executable is needed.
 
-Run `cargo test --locked`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo run --locked`. Run `sh install.sh` for a release build and user-level desktop entry. No root access is required to build or run Pomeveil.
+Run the normal checks from the project root.
 
-**Settings → Appearance → Reduce transparency** switches back to solid surfaces. The compositor supplies any blur behind translucent windows.
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --release --locked
+```
 
-Run `sh fetch-products.sh` before a manual build to cache the product photos in `.apple-art`. The installer does this automatically. The fixed list in [assets/apple-products.txt](assets/apple-products.txt) uses Apple’s [iPhone](https://www.apple.com/iphone/compare/), [Mac](https://www.apple.com/mac/compare/) and [AirPods](https://www.apple.com/airpods/compare/) comparison pages and the [iPhone identification guide](https://support.apple.com/en-us/108044). Downloads use curl and SHA-256 checks. Apple supplies the photos. They are excluded from Git. The build embeds available photos, and Pomeveil displays them in monochrome. No network requests for artwork are made at runtime. Without matching artwork, Pomeveil uses its local illustrations. The font stack requests SF Pro Display, Inter Display, then the system sans-serif. No Apple fonts are distributed.
+The tests in [tests/headless.rs](tests/headless.rs) run the binary with no display and a deliberately unavailable Bluetooth bus. Additional tests marked as ignored need their documented environment. Run them individually. Some interact with live hardware, play audio or show overlays.
+
+The [GTK action map](https://docs.gtk.org/gtk4/actions.html) connects desktop shortcuts to the same handlers as the toolbar. History uses [GDK clipboard changes](https://docs.gtk.org/gdk4/class.Clipboard.html). Device alerts and the terminal use the same battery rules and [BlueZ readings](https://bluez.readthedocs.io/en/latest/battery-api/).
+
+Run `sh fetch-products.sh` before a manual build to cache the product photos in `.apple-art`. The installer does this automatically. The fixed list in [assets/apple-products.txt](assets/apple-products.txt) uses Apple’s [iPhone](https://www.apple.com/iphone/compare/), [Mac](https://www.apple.com/mac/compare/) and [AirPods](https://www.apple.com/airpods/compare/) comparison pages and the [iPhone identification guide](https://support.apple.com/en-us/108044). Downloads use curl and SHA-256 checks. Apple supplies the photos. They are excluded from Git. The build embeds available photos, and Pomeveil displays them in monochrome. Product illustrations require no runtime downloads. Without matching artwork, Pomeveil uses its local illustrations. The font stack requests SF Pro Display, Inter Display, then the system sans-serif. No Apple fonts are distributed.
+
+## Landing page
+
+The [website](docs/index.html) uses HTML, Bootstrap 5.3.3, CSS and JavaScript. All assets are in `docs/`. Preview it from the checkout with `python3 -m http.server 8000 --bind 127.0.0.1 --directory docs` and open [localhost](http://127.0.0.1:8000/).
+
+After pushing the branch containing `docs/index.html`, select **Settings → Pages → Deploy from a branch**, choose that branch and **/docs**, then save. See [GitHub’s publishing guide](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
+
+The GitHub button and clone command default to the `Development` branch of [razoblast/pomeveil](https://github.com/razoblast/pomeveil/tree/Development). For a custom domain, set the `pomeveil-repository` meta tag in [index.html](docs/index.html) to the complete HTTPS GitHub repository URL. Visitors can also enter it in the installation guide. No build or Node.js installation is needed for the site.

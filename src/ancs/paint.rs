@@ -11,7 +11,14 @@ pub const HEIGHT: i32 = 82;
 pub const SPLIT: f64 = 312.;
 pub const SCALE: i32 = 2;
 
-fn text(c: &Context, value: &str, rect: (f64, f64, i32), size: f64, bold: bool, center: bool) {
+pub(crate) fn text(
+    c: &Context,
+    value: &str,
+    rect: (f64, f64, i32),
+    size: f64,
+    bold: bool,
+    center: bool,
+) {
     let (x, y, w) = rect;
     let layout = create_layout(c);
     let mut font = FontDescription::from_string("SF Pro Display, Inter, sans-serif");
@@ -68,6 +75,15 @@ pub fn render(b: &Banner, hover: Option<Choice>) -> Result<ImageSurface, gtk::ca
     c.set_source_rgba(1., 1., 1., 0.28);
     c.stroke_preserve()?;
     c.clip();
+    contents(&c, b, hover)?;
+    Ok(image)
+}
+
+pub(crate) fn contents(
+    c: &Context,
+    b: &Banner,
+    hover: Option<Choice>,
+) -> Result<(), gtk::cairo::Error> {
     let call = b.event.category == CALL;
     let gradient = LinearGradient::new(12., 20., 50., 60.);
     gradient.add_color_stop_rgb(0., 0.63, 0.64, 0.69);
@@ -77,7 +93,7 @@ pub fn render(b: &Banner, hover: Option<Choice>) -> Result<ImageSurface, gtk::ca
     c.fill()?;
     c.set_source_rgb(1., 1., 1.);
     text(
-        &c,
+        c,
         &initials(if call { &b.title } else { &b.app }),
         (14., 41., 40),
         16.,
@@ -85,9 +101,9 @@ pub fn render(b: &Banner, hover: Option<Choice>) -> Result<ImageSurface, gtk::ca
         true,
     );
     if call {
-        text(&c, &b.title, (68., 30., 229), 16., true, false);
+        text(c, &b.title, (68., 30., 229), 16., true, false);
         c.set_source_rgba(1., 1., 1., 0.82);
-        text(&c, &b.detail, (68., 52., 229), 14., false, false);
+        text(c, &b.detail, (68., 52., 229), 14., false, false);
         let mut actions = vec![];
         if b.event.allows(Choice::Accept) {
             actions.push((Choice::Accept, &b.accept[..]));
@@ -117,22 +133,22 @@ pub fn render(b: &Banner, hover: Option<Choice>) -> Result<ImageSurface, gtk::ca
                 Choice::Decline => c.set_source_rgb(1., 0.53, 0.57),
                 Choice::Hide => c.set_source_rgb(0.9, 0.9, 0.9),
             }
-            text(&c, caption, (319., y + h / 2., 98), 14., true, true);
+            text(c, caption, (319., y + h / 2., 98), 14., true, true);
         }
     } else {
         c.set_source_rgba(1., 1., 1., 0.7);
-        text(&c, &b.app, (68., 17., 311), 12., false, false);
+        text(c, &b.app, (68., 17., 311), 12., false, false);
         c.set_source_rgb(1., 1., 1.);
-        text(&c, &b.title, (68., 39., 311), 15., true, false);
+        text(c, &b.title, (68., 39., 311), 15., true, false);
         c.set_source_rgba(1., 1., 1., 0.85);
-        text(&c, &b.detail, (68., 61., 335), 14., false, false);
+        text(c, &b.detail, (68., 61., 335), 14., false, false);
         if hover.is_some() {
             c.arc(401., 19., 12., 0., PI * 2.);
             c.set_source_rgba(1., 1., 1., 0.18);
             c.fill()?;
         }
         c.set_source_rgb(1., 1., 1.);
-        text(&c, "×", (387., 18., 28), 18., false, true);
+        text(c, "×", (387., 18., 28), 18., false, true);
     }
-    Ok(image)
+    Ok(())
 }

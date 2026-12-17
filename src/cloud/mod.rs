@@ -1,6 +1,7 @@
 mod month;
 use crate::ui::*;
 use gtk::{gio, glib, prelude::*};
+pub(crate) use month::agenda;
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
@@ -138,6 +139,7 @@ fn list(
 pub fn page_content() -> gtk::Box {
     let page = page();
     let account = panel();
+    account.add_css_class("sync-account");
     let header = row(10);
     header.append(&icon("iCloud", 26));
     header.append(&label("Calendar & Contacts", "section"));
@@ -186,6 +188,7 @@ pub fn page_content() -> gtk::Box {
     state.set_visible(false);
     account.append(&state);
     page.append(&account);
+    page.append(&crate::desktop::drive());
     let library = panel();
     library.set_visible(false);
     let data = Rc::new(RefCell::new(Value::Null));
@@ -255,6 +258,7 @@ pub fn page_content() -> gtk::Box {
                     .is_some_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
         })
         .collect();
+    month::watch_events((saved.len() == 1).then(|| saved[0].clone()));
     local.set_visible(!saved.is_empty());
     {
         let email = email.clone();
@@ -500,7 +504,13 @@ mod tests {
         gtk::init().unwrap();
         month::check_grid();
         let page = page_content();
-        let panel = page.last_child().unwrap();
+        let panel = page
+            .observe_children()
+            .iter::<glib::Object>()
+            .flatten()
+            .filter_map(|w| w.downcast::<gtk::Widget>().ok())
+            .find(|child| child.has_css_class("sync-account"))
+            .unwrap();
         let controls = panel
             .first_child()
             .unwrap()

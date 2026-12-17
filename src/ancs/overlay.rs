@@ -1,6 +1,6 @@
 use super::{
-    paint::{self, HEIGHT, SCALE, SPLIT, WIDTH},
-    protocol::{Banner, CALL, Choice, Event},
+    paint::{SCALE, SPLIT},
+    protocol::{CALL, Choice, Event},
 };
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
@@ -26,11 +26,13 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1 as shell, zwlr_layer_surface_v1 as layer,
 };
 
-pub type Click = (Event, Choice);
+use crate::island::{Action, Frame, Rect};
+use std::time::Instant;
+use wayland_client::protocol::wl_output::{self, WlOutput};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub struct Overlay {
-    pub display: Sender<Option<Banner>>,
-    pub clicks: Receiver<Click>,
+    pub display: Sender<Option<Frame>>,
+    pub clicks: Receiver<Action>,
 }
 impl Overlay {
     pub fn start() -> Self {
@@ -45,7 +47,7 @@ impl Overlay {
     }
 }
 
-fn hit(event: Event, x: f64, y: f64) -> Option<Choice> {
+pub(crate) fn hit(event: Event, x: f64, y: f64) -> Option<Choice> {
     if event.category != CALL {
         return (x >= 382. && y <= 38.).then_some(Choice::Hide);
     }
@@ -65,21 +67,25 @@ struct Surface {
     base: wl_surface::WlSurface,
     role: layer::ZwlrLayerSurfaceV1,
     ready: bool,
+    geometry: Rect,
 }
 
 struct State {
     surface: Option<Surface>,
-    banner: Option<Banner>,
-    hover: Option<Choice>,
-    pressed: Option<Click>,
+    banner: Option<Frame>,
+    hover: Option<Action>,
+    outputs: Vec<(u32, WlOutput, String)>,
+    pointer_at: (i32, i32),
+    grab: Option<(i32, i32)>,
+    pressed: Option<Action>,
     dirty: bool,
-    out: Sender<Click>,
+    out: Sender<Action>,
     pointer: Option<wl_pointer::WlPointer>,
     manager: Option<cursor::WpCursorShapeManagerV1>,
     cursor: Option<shape::WpCursorShapeDeviceV1>,
 }
 
-fn run(rx: Receiver<Option<Banner>>, out: Sender<Click>) -> Result<()> {
+fn run(rx: Receiver<Option<Frame>>, out: Sender<Action>) -> Result<()> {
     let conn = Connection::connect_to_env()?;
     let (globals, mut queue) = registry_queue_init::<State>(&conn)?;
     let q = queue.handle();
@@ -91,6 +97,9 @@ fn run(rx: Receiver<Option<Banner>>, out: Sender<Click>) -> Result<()> {
         surface: None,
         banner: None,
         hover: None,
+        outputs: Vec::new(),
+        pointer_at: (0, 0),
+        grab: None,
         pressed: None,
         dirty: false,
         out,
@@ -98,7 +107,22 @@ fn run(rx: Receiver<Option<Banner>>, out: Sender<Click>) -> Result<()> {
         manager: globals.bind(&q, 1..=1, ()).ok(),
         cursor: None,
     };
+    for g in globals.contents().clone_list() {
+        if g.interface == "wl_output" && g.version >= 4 {
+            s.outputs.push((
+                g.name,
+                globals.registry().bind(g.name, 4, &q, ()),
+                String::new(),
+            ));
+        }
+    }
     queue.roundtrip(&mut s)?;
+    let mut current = Rect::default();
+    let mut origin = current;
+    let mut began = Instant::now();
+    let mut closing = false;
+    let mut pulse = Instant::now();
+    let mut revealing = false;
     loop {
         let update = if s.banner.is_none() {
             match rx.recv() {
@@ -112,29 +136,121 @@ fn run(rx: Receiver<Option<Banner>>, out: Sender<Click>) -> Result<()> {
                 Err(TryRecvError::Disconnected) => break,
             }
         };
-        if let Some(b) = update {
-            s.banner = b;
-            s.hover = None;
-            s.pressed = None;
-            s.dirty = true;
-            if s.banner.is_none() {
+        let update = if closing && began.elapsed().as_millis() >= 150 && update.is_none() {
+            closing = false;
+            if let Some(v) = s.surface.take() {
+                v.role.destroy();
+                v.base.destroy();
+            }
+            s.banner = None;
+            conn.flush()?;
+            continue;
+        } else {
+            update
+        };
+        if let Some(mut next) = update {
+            while let Ok(new) = rx.try_recv() {
+                next = new;
+            }
+            closing = false;
+            if next.is_none()
+                && let Some(f) = &s.banner
+                && f.animate
+                && f.expanded
+                && !matches!(f.card.kind, crate::island::Kind::Assistant(_))
+            {
+                let mut last = f.clone();
+                last.rect = last.start;
+                last.expanded = false;
+                last.card.kind = crate::island::Kind::Idle;
+                last.art = None;
+                last.card.title = "Pomeveil".into();
+                next = Some(last);
+                closing = true;
+            }
+            let replace = s.banner.as_ref().map(|f| (&f.output, f.legacy))
+                != next.as_ref().map(|f| (&f.output, f.legacy));
+            if replace {
                 if let Some(v) = s.surface.take() {
                     v.role.destroy();
                     v.base.destroy();
                 }
-            } else if s.surface.is_none() {
+                s.grab = None;
+            }
+            if s.banner.as_ref().map(|f| (&f.card.kind, f.expanded))
+                != next.as_ref().map(|f| (&f.card.kind, f.expanded))
+            {
+                s.hover = None;
+                s.pressed = None;
+            }
+            if let Some(f) = &next
+                && (replace || s.banner.as_ref().is_none_or(|v| v.rect != f.rect))
+            {
+                origin = if replace { f.start } else { current };
+                current = origin;
+                began = Instant::now();
+            }
+            s.banner = next;
+            s.dirty = true;
+        }
+        queue.dispatch_pending(&mut s)?;
+        if let Some(f) = &s.banner {
+            let fade = f.reveal() < 1. || f.changing_level();
+            s.dirty |= fade || revealing;
+            revealing = fade;
+            if f.pulsing() && pulse.elapsed().as_millis() >= 60 {
+                s.dirty = true;
+                pulse = Instant::now();
+            }
+            let t = if f.animate {
+                ((began.elapsed().as_millis() / 16) as f64 / if closing { 8. } else { 14. }).min(1.)
+            } else {
+                1.
+            };
+            let rect = origin.interpolate(f.rect, 1. - (1. - t).powi(3));
+            if current != rect {
+                s.dirty = true;
+                current = rect;
+            }
+            if s.surface.is_none() {
+                let output = s
+                    .outputs
+                    .iter()
+                    .find(|(_, _, name)| *name == f.output)
+                    .map(|(_, o, _)| o);
                 let base = compositor.create_surface(&q, ());
                 let role = shell.get_layer_surface(
                     &base,
-                    None,
+                    output,
                     shell::Layer::Overlay,
-                    "pomeveil-notifications".into(),
+                    match f.card.kind {
+                        crate::island::Kind::Launcher => "pomeveil-aira-button",
+                        crate::island::Kind::Assistant(_) => "pomeveil-aira",
+                        _ if f.legacy => "pomeveil-notifications",
+                        _ => "pomeveil-island",
+                    }
+                    .into(),
                     &q,
                     (),
                 );
-                role.set_anchor(layer::Anchor::Top | layer::Anchor::Right);
-                role.set_margin(14, 16, 0, 0);
-                role.set_size(WIDTH as u32, HEIGHT as u32);
+                role.set_anchor(
+                    layer::Anchor::Top
+                        | if f.legacy {
+                            layer::Anchor::Right
+                        } else {
+                            layer::Anchor::Left
+                        },
+                );
+                if !f.legacy {
+                    role.set_exclusive_zone(-1);
+                }
+                role.set_margin(
+                    current.y,
+                    if f.legacy { current.x } else { 0 },
+                    0,
+                    if f.legacy { 0 } else { current.x },
+                );
+                role.set_size(current.w as u32, current.h as u32);
                 role.set_keyboard_interactivity(layer::KeyboardInteractivity::None);
                 base.set_buffer_scale(SCALE);
                 base.commit();
@@ -142,15 +258,25 @@ fn run(rx: Receiver<Option<Banner>>, out: Sender<Click>) -> Result<()> {
                     base,
                     role,
                     ready: false,
+                    geometry: current,
                 });
             }
         }
-        queue.dispatch_pending(&mut s)?;
         if s.dirty
-            && let (Some(v), Some(b)) = (&s.surface, &s.banner)
+            && let (Some(v), Some(b)) = (&mut s.surface, &s.banner)
             && v.ready
         {
-            let mut image = paint::render(b, s.hover)?;
+            if current != v.geometry {
+                v.geometry = current;
+                let (right, left) = if b.legacy {
+                    (current.x, 0)
+                } else {
+                    (0, current.x)
+                };
+                v.role.set_margin(current.y, right, 0, left);
+                v.role.set_size(current.w as u32, current.h as u32);
+            }
+            let mut image = b.render(s.hover, current.w, current.h)?;
             let mut file = File::from(memfd_create("pomeveil-banner", MemfdFlags::CLOEXEC)?);
             let stride = image.stride();
             let data = image.data()?;
@@ -158,8 +284,8 @@ fn run(rx: Receiver<Option<Banner>>, out: Sender<Click>) -> Result<()> {
             let pool = shm.create_pool(file.as_fd(), data.len() as i32, &q, ());
             let buf = pool.create_buffer(
                 0,
-                WIDTH * SCALE,
-                HEIGHT * SCALE,
+                current.w * SCALE,
+                current.h * SCALE,
                 stride,
                 wl_shm::Format::Argb8888,
                 &q,
@@ -167,7 +293,8 @@ fn run(rx: Receiver<Option<Banner>>, out: Sender<Click>) -> Result<()> {
             );
             pool.destroy();
             v.base.attach(Some(&buf), 0, 0);
-            v.base.damage_buffer(0, 0, WIDTH * SCALE, HEIGHT * SCALE);
+            v.base
+                .damage_buffer(0, 0, current.w * SCALE, current.h * SCALE);
             v.base.commit();
             if std::env::var_os("POMEVEIL_DIAGNOSTICS").is_some() {
                 eprintln!("Pomeveil overlay frame committed");
@@ -185,7 +312,15 @@ fn run(rx: Receiver<Option<Banner>>, out: Sender<Click>) -> Result<()> {
             )];
             let delay = Timespec {
                 tv_sec: 0,
-                tv_nsec: 32_000_000,
+                tv_nsec: if revealing
+                    || s.banner
+                        .as_ref()
+                        .is_some_and(|f| f.animate && current != f.rect)
+                {
+                    12_000_000
+                } else {
+                    32_000_000
+                },
             };
             if poll(&mut fds, Some(&delay))? != 0 {
                 match guard.read() {
@@ -205,13 +340,44 @@ fn run(rx: Receiver<Option<Banner>>, out: Sender<Click>) -> Result<()> {
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
     fn event(
-        _: &mut Self,
-        _: &wl_registry::WlRegistry,
-        _: wl_registry::Event,
+        s: &mut Self,
+        reg: &wl_registry::WlRegistry,
+        e: wl_registry::Event,
         _: &GlobalListContents,
+        _: &Connection,
+        q: &QueueHandle<Self>,
+    ) {
+        match e {
+            wl_registry::Event::Global {
+                name,
+                interface,
+                version,
+            } if interface == "wl_output"
+                && version >= 4
+                && !s.outputs.iter().any(|v| v.0 == name) =>
+            {
+                s.outputs
+                    .push((name, reg.bind(name, 4, q, ()), String::new()))
+            }
+            wl_registry::Event::GlobalRemove { name } => s.outputs.retain(|v| v.0 != name),
+            _ => {}
+        }
+    }
+}
+impl Dispatch<WlOutput, ()> for State {
+    fn event(
+        s: &mut Self,
+        output: &WlOutput,
+        e: wl_output::Event,
+        _: &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if let wl_output::Event::Name { name } = e
+            && let Some(o) = s.outputs.iter_mut().find(|v| v.1 == *output)
+        {
+            o.2 = name;
+        }
     }
 }
 delegate_noop!(State:ignore wl_compositor::WlCompositor);
@@ -238,16 +404,14 @@ impl Dispatch<layer::ZwlrLayerSurfaceV1, ()> for State {
         match e {
             layer::Event::Configure { serial, .. } => {
                 role.ack_configure(serial);
+                s.dirty |= !v.ready;
                 v.ready = true;
-                s.dirty = true;
             }
             layer::Event::Closed => {
                 v.role.destroy();
                 v.base.destroy();
                 s.surface = None;
-                if let Some(b) = s.banner.take() {
-                    let _ = s.out.send((b.event, Choice::Hide));
-                }
+                s.dirty = true;
             }
             _ => {}
         }
@@ -304,13 +468,23 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 if let Some(c) = &s.cursor {
                     c.set_shape(serial, shape::Shape::Pointer);
                 }
-                s.hover = hit(b.event, x, y);
+                s.pointer_at = (x as i32, y as i32);
+                s.hover = b.hit(x, y);
             }
             wl_pointer::Event::Motion {
                 surface_x: x,
                 surface_y: y,
                 ..
-            } => s.hover = hit(b.event, x, y),
+            } => {
+                s.pointer_at = (x as i32, y as i32);
+                if let Some((dx, dy)) = s.grab {
+                    let _ = s.out.send(Action::Move(
+                        b.rect.x + x as i32 - dx,
+                        b.rect.y + y as i32 - dy,
+                    ));
+                }
+                s.hover = b.hit(x, y);
+            }
             wl_pointer::Event::Leave { .. } => {
                 s.hover = None;
                 s.pressed = None;
@@ -320,7 +494,20 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 state: WEnum::Value(button),
                 ..
             } => {
-                let current = s.hover.map(|choice| (b.event, choice));
+                if s.surface.as_ref().is_none_or(|v| v.geometry != b.rect) {
+                    s.pressed = None;
+                    return;
+                }
+                let current = b.hit(s.pointer_at.0 as f64, s.pointer_at.1 as f64);
+                if b.dragging() {
+                    if button == wl_pointer::ButtonState::Pressed {
+                        s.grab = Some(s.pointer_at);
+                    } else {
+                        s.grab = None;
+                        let _ = s.out.send(Action::Drop);
+                    }
+                    return;
+                }
                 if button == wl_pointer::ButtonState::Pressed {
                     s.pressed = current;
                 } else if let Some(click) = s.pressed.take()
@@ -338,6 +525,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ancs::{paint, protocol::Banner};
     const EVENT: Event = Event {
         uid: 42,
         flags: 24,
@@ -406,7 +594,7 @@ mod tests {
                 )
                 .unwrap();
             }
-            overlay.display.send(Some(b)).unwrap();
+            overlay.display.send(Some(Frame::legacy(b))).unwrap();
             assert!(!matches!(
                 overlay
                     .clicks

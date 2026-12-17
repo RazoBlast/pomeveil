@@ -66,6 +66,7 @@ impl Event {
     }
 }
 
+#[derive(Clone, PartialEq)]
 pub struct Banner {
     pub event: Event,
     pub title: String,

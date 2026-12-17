@@ -80,7 +80,6 @@ impl Devices {
     }
     pub fn gallery(&self) -> Row {
         let gallery = col(16);
-        gallery.append(&label("My Devices", "gallery-title"));
         let scroll = gtk::ScrolledWindow::builder()
             .vscrollbar_policy(gtk::PolicyType::Never)
             .hscrollbar_policy(gtk::PolicyType::Automatic)
@@ -238,9 +237,7 @@ impl Devices {
             .resizable(false)
             .destroy_with_parent(true)
             .build();
-        if win.has_css_class("dark") {
-            d.add_css_class("dark")
-        }
+        crate::accent::inherit(&d, &win);
         let esc = gtk::EventControllerKey::new();
         let weak = d.downgrade();
         esc.connect_key_pressed(move |_, key, _, _| {

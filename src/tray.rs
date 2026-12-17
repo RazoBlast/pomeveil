@@ -52,7 +52,7 @@ impl ksni::Tray for Tray {
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        vec![
+        let mut items = vec![
             StandardItem {
                 label: "Open Pomeveil".into(),
                 activate: Box::new(|t: &mut Self| t.present()),
@@ -60,6 +60,24 @@ impl ksni::Tray for Tray {
             }
             .into(),
             MenuItem::Separator,
+        ];
+        for cmd in crate::quick::COMMANDS {
+            items.push(
+                StandardItem {
+                    label: cmd.title.into(),
+                    activate: Box::new(move |t: &mut Self| {
+                        t.present();
+                        t.dispatch(move |w| {
+                            gio::prelude::ActionGroupExt::activate_action(&w, cmd.id, None)
+                        });
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+            );
+        }
+        items.push(MenuItem::Separator);
+        items.push(
             StandardItem {
                 label: "Quit Pomeveil".into(),
                 activate: Box::new(|t: &mut Self| {
@@ -70,7 +88,8 @@ impl ksni::Tray for Tray {
                 ..Default::default()
             }
             .into(),
-        ]
+        );
+        items
     }
     fn watcher_offline(&self, _: ksni::OfflineReason) -> bool {
         self.dispatch(|win| win.set_hide_on_close(false));

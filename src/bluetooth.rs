@@ -1,3 +1,4 @@
+pub(crate) mod reconnect;
 use super::{Device, Scan};
 use crate::backend::Kind;
 use gtk::glib::variant::ToVariant;
@@ -16,7 +17,7 @@ const BATTERY_LEVEL: &str = "00002a19-0000-1000-8000-00805f9b34fb";
 pub(crate) const CHARACTERISTIC: &str = "org.bluez.GattCharacteristic1";
 const REPLY: &str = "(a{oa{sa{sv}}})";
 
-pub fn scan() -> Scan {
+pub(crate) fn snapshot() -> Result<(gio::DBusConnection, Variant), String> {
     let bus = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)
         .map_err(|_| "Cannot reach the system D-Bus.")?;
     let response = bus
@@ -32,6 +33,11 @@ pub fn scan() -> Scan {
             gio::Cancellable::NONE,
         )
         .map_err(|_| "BlueZ is unavailable. Check the Bluetooth service.")?;
+    Ok((bus, response))
+}
+
+pub fn scan() -> Scan {
+    let (bus, response) = snapshot()?;
     parse_with_battery(&response, |path| {
         let reply = bus
             .call_sync(
@@ -138,7 +144,7 @@ fn has_ancs(props: &Properties) -> bool {
         .is_some_and(|ids| ids.iter().any(|id| id.eq_ignore_ascii_case(ANCS_UUID)))
 }
 
-fn connected_device(ifaces: &Interfaces) -> Option<Device> {
+pub(crate) fn connected_device(ifaces: &Interfaces) -> Option<Device> {
     let props = ifaces.get("org.bluez.Device1")?;
     if !props.get("Connected")?.get::<bool>()? {
         return None;

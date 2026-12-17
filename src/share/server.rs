@@ -244,6 +244,10 @@ async fn upload(
     let failure = Status::INSUFFICIENT_STORAGE;
     let file = NamedTempFile::new().map_err(|_| failure)?;
     let mut temp = tokio::fs::File::from_std(file.reopen().map_err(|_| failure)?);
+    let total = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok()?.parse().ok());
+    let mut progress = crate::island::Progress::start("Receiving from Safari", total);
     let mut size = 0;
     while let Some(frame) = body.frame().await {
         if let Ok(chunk) = frame.map_err(|_| Status::BAD_REQUEST)?.into_data() {
@@ -252,6 +256,7 @@ async fn upload(
                 return Err(Status::PAYLOAD_TOO_LARGE);
             }
             temp.write_all(&chunk).await.map_err(|_| failure)?;
+            progress.add(chunk.len() as u64);
         }
     }
     temp.flush().await.map_err(|_| failure)?;
@@ -263,6 +268,7 @@ async fn upload(
         data: Arc::new(file),
     });
     b.revision += 1;
+    progress.finish();
     Ok(Status::CREATED)
 }
 
@@ -282,6 +288,22 @@ async fn download(State(api): State<Api>, Path(id): Path<String>) -> Result<Resp
     let file = f.data.reopen().map_err(|_| Status::NOT_FOUND)?;
     let stream = tokio_util::io::ReaderStream::new(tokio::fs::File::from_std(file));
     let name: String = url::form_urlencoded::byte_serialize(f.name.as_bytes()).collect();
+    let mut progress = crate::island::Progress::start("Sending to Safari", Some(f.size));
+    let mut sent = 0;
+    if f.size == 0 {
+        progress.finish();
+    }
+    let body = Body::new(Body::from_stream(stream).map_frame(move |frame| {
+        if let Some(bytes) = frame.data_ref() {
+            let len = bytes.len() as u64;
+            sent += len;
+            progress.add(len);
+            if sent == f.size {
+                progress.finish();
+            }
+        }
+        frame
+    }));
     let disposition = format!("attachment; filename*=UTF-8''{}", name.replace('+', "%20"));
     Ok((
         [
@@ -289,7 +311,7 @@ async fn download(State(api): State<Api>, Path(id): Path<String>) -> Result<Resp
             (header::CONTENT_DISPOSITION, disposition),
             (header::CONTENT_LENGTH, f.size.to_string()),
         ],
-        Body::from_stream(stream),
+        body,
     )
         .into_response())
 }

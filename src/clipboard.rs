@@ -43,7 +43,7 @@ fn preview(buffer: &gtk::TextBuffer, empty: &str) -> gtk::ToggleButton {
     card
 }
 
-fn count(n: i32) -> String {
+pub fn count(n: i32) -> String {
     match n {
         0 => "Empty".into(),
         1 => "1 character".into(),
@@ -231,7 +231,7 @@ fn paper(buffer: &gtk::TextBuffer, sheet: Sheet<'_>) -> Row {
     page
 }
 
-pub fn view(win: &gtk::ApplicationWindow, sharing: &Sharing) -> Row {
+pub fn view(win: &gtk::ApplicationWindow, stack: &gtk::Stack, sharing: &Sharing) -> Row {
     let page = page();
     let book = row(0);
     book.add_css_class("clip-book");
@@ -269,6 +269,24 @@ pub fn view(win: &gtk::ApplicationWindow, sharing: &Sharing) -> Row {
         rail.append(card);
     }
     rail.append(&waiting);
+    let line = row(7);
+    line.append(&icon("history", 16));
+    line.append(&label("Clip History", "action-name"));
+    let history = gtk::ToggleButton::builder()
+        .child(&line)
+        .group(&saved)
+        .build();
+    history.add_css_class("clip-preview");
+    history.set_tooltip_text(Some("Clipboard History  ·  Ctrl+Shift+H"));
+    rail.append(&history);
+    for (id, button) in [("history", &history), ("draft", &local)] {
+        let tab = button.downgrade();
+        crate::quick::register(win, stack, id, move || {
+            if let Some(t) = tab.upgrade() {
+                t.set_active(true);
+            }
+        });
+    }
     let gap = col(0);
     gap.set_vexpand(true);
     rail.append(&gap);
@@ -282,7 +300,7 @@ pub fn view(win: &gtk::ApplicationWindow, sharing: &Sharing) -> Row {
         );
     });
     rail.append(&icloud);
-    let privacy = copy("Pomeveil reads your clipboard only when you paste.");
+    let privacy = copy("Clipboard history is off.");
     privacy.add_css_class("clip-privacy");
     privacy.set_max_width_chars(22);
     rail.append(&privacy);
@@ -295,7 +313,16 @@ pub fn view(win: &gtk::ApplicationWindow, sharing: &Sharing) -> Row {
     pages.add_named(&paper(&note, Sheet::Note(can_save)), Some("note"));
     pages.add_named(&paper(&draft, Sheet::Draft(sharing)), Some("draft"));
     pages.add_named(&paper(inbox, Sheet::Received), Some("received"));
-    for (card, name) in [(&saved, "note"), (&local, "draft"), (&remote, "received")] {
+    pages.add_named(
+        &crate::history::page(&draft, &local, &privacy),
+        Some("history"),
+    );
+    for (card, name) in [
+        (&saved, "note"),
+        (&local, "draft"),
+        (&remote, "received"),
+        (&history, "history"),
+    ] {
         let stack = pages.downgrade();
         card.connect_toggled(move |card| {
             if card.is_active()
@@ -328,7 +355,7 @@ fn clipboard_ui() {
     gtk::init().unwrap();
     let win = gtk::ApplicationWindow::builder().build();
     let sharing = Sharing::new(&win);
-    let page = view(&win, &sharing);
+    let page = view(&win, &gtk::Stack::new(), &sharing);
     let book = page.first_child().unwrap();
     let rail = book.first_child().unwrap();
     let pages = book.last_child().unwrap().downcast::<gtk::Stack>().unwrap();
@@ -338,7 +365,7 @@ fn clipboard_ui() {
         .flatten()
         .filter_map(|w| w.downcast::<gtk::ToggleButton>().ok())
         .collect::<Vec<_>>();
-    assert_eq!(cards.len(), 3);
+    assert_eq!(cards.len(), 4);
     assert_eq!(pages.visible_child_name().unwrap(), "note");
     cards[1].set_active(true);
     let remote = &cards[2];

@@ -40,7 +40,7 @@ fn draw(c: &Context, level: u8, number: bool, ink: f64) {
     color(ink, 0.20);
     let _ = c.paint();
     c.select_font_face("SF Pro Display", FontSlant::Normal, FontWeight::Bold);
-    c.set_font_size(16.);
+    c.set_font_size(17.);
     let value = level.to_string();
     let Ok(bounds) = c.text_extents(&value) else {
         return;
@@ -68,12 +68,14 @@ pub fn indicator(device: &Device, number: bool) -> Row {
     status.set_tooltip_text(Some(&description));
     if let Some(level) = device.battery {
         let area = gtk::DrawingArea::builder()
-            .content_width(47)
-            .content_height(22)
+            .content_width(28)
+            .content_height(13)
+            .valign(Align::Center)
             .accessible_role(gtk::AccessibleRole::Img)
             .build();
         area.update_property(&[gtk::accessible::Property::Label(&description)]);
-        area.set_draw_func(move |area, c, _, _| {
+        area.set_draw_func(move |area, c, width, height| {
+            c.scale(f64::from(width) / 47., f64::from(height) / 22.);
             let ink = if area.color().red() > 0.5 { 1. } else { 0. };
             draw(c, level, number, ink);
         });
@@ -82,7 +84,7 @@ pub fn indicator(device: &Device, number: bool) -> Row {
         status.append(&label(&description, "muted"));
     }
     if device.charging == Some(true) {
-        status.append(&icon("bolt", 16));
+        status.append(&icon("bolt", 12));
     }
     status
 }

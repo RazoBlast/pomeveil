@@ -34,6 +34,8 @@ pub fn action(text: &str, style: &str) -> gtk::Button {
 }
 pub fn icon(name: &str, size: i32) -> gtk::Image {
     let paths = match name {
+        "history" => r#"<path d="M3 4v6h6M3 10a9 9 0 1 1 1 7M12 7v5l3 2"/>"#,
+        "refresh" => r#"<path d="M20 4v6h-6M20 10a8.5 8.5 0 1 0 .1 5"/>"#,
         "Overview" => {
             r#"<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>"#
         }
@@ -56,6 +58,9 @@ pub fn icon(name: &str, size: i32) -> gtk::Image {
         "back" => r#"<path fill="black" d="M21 5v14l-9-7zm-9 0v14l-9-7z"/>"#,
         "Notes" | "Notes & Clipboard" => {
             r#"<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 8h18M7 12h10M7 16h7"/>"#
+        }
+        "tabs" => {
+            r#"<rect x="8" y="3" width="13" height="13" rx="3"/><path d="M5 8H4a1 1 0 0 0-1 1v10a2 2 0 0 0 2 2h10a1 1 0 0 0 1-1v-1"/>"#
         }
         "Safari" => {
             r#"<circle cx="12" cy="12" r="9.5"/><path d="M16.8 7.2 14 14l-6.8 2.8L10 10Z M10 10l4 4"/>"#
@@ -223,7 +228,7 @@ pub fn hero(add: &gtk::Button) -> gtk::Overlay {
     image.add_css_class("product");
     let wrap = row(0);
     let empty = spacer();
-    empty.set_size_request(320, -1);
+    empty.set_size_request(264, -1);
     wrap.append(&empty);
     image.set_hexpand(true);
     wrap.append(&image);
@@ -257,6 +262,7 @@ pub fn device_card(
     ));
     status.append(&label(text, "muted"));
     if let Some(battery) = battery {
+        battery.set_margin_start(6);
         status.append(&battery);
     }
     content.append(&status);

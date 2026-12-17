@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+<defs>
+<linearGradient id="glass" x2=".35" y2="1"><stop stop-color="#717176"/><stop offset=".48" stop-color="#28282c"/><stop offset="1" stop-color="#09090a"/></linearGradient>
+<linearGradient id="pearl" x2=".8" y2="1"><stop stop-color="#fff"/><stop offset=".56" stop-color="#f3f3f5"/><stop offset="1" stop-color="#8a8a91"/></linearGradient>
+</defs>
+<rect x="3" y="3" width="122" height="122" rx="32" fill="url(#glass)" stroke="#88888c" stroke-width="2"/>
+<path d="M38 98V56a27 27 0 1 1 27 27h-9" fill="none" stroke="url(#pearl)" stroke-width="13" stroke-linecap="round"/>
+<path d="M55 66c0-14 8-21 22-21 0 13-8 21-22 21Z" fill="white"/>
+</svg>

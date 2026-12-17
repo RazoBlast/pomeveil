@@ -1,14 +1,23 @@
+mod accent;
+mod aira;
+mod alerts;
 mod ancs;
 mod backend;
 mod battery;
 mod bluetooth;
+mod cli;
 mod clipboard;
 mod cloud;
+mod desktop;
 mod devices;
 mod gatt;
+mod history;
+mod island;
 mod media;
 mod monitor;
+mod navigation;
 mod products;
+mod quick;
 mod share;
 mod tools;
 mod tray;
@@ -185,21 +194,27 @@ fn overview(stack: &gtk::Stack, devices: &std::rc::Rc<devices::Devices>) -> Row 
     quick.append(&section("Quick Actions"));
     let actions = row(12);
     actions.set_homogeneous(true);
-    for (target, name, symbol) in [
-        ("File Sharing", "Send Files", "send"),
-        ("Notes & Clipboard", "Notes & Clips", "Notes"),
-        ("Now Playing", "Now Playing", "Now Playing"),
-        ("Safari", "Open Link", "Safari"),
-    ] {
+    for cmd in quick::COMMANDS.iter().take(4) {
         let line = row(10);
         let tile = row(0);
         tile.add_css_class("tile");
 
-        tile.append(&icon(symbol, 20));
+        tile.append(&icon(cmd.icon, 18));
         line.append(&tile);
-        line.append(&label(name, "action-name"));
+        let caption = label(
+            if cmd.id == "draft" {
+                "Clip Draft"
+            } else {
+                cmd.title
+            },
+            "action-name",
+        );
+        caption.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        line.append(&caption);
+        tile.set_valign(Align::Center);
         let b = button("quick", &line);
-        navigate(stack, &b, target);
+        b.set_hexpand(true);
+        b.set_action_name(Some(&format!("win.{}", cmd.id)));
         actions.append(&b);
     }
     quick.append(&actions);
@@ -261,7 +276,12 @@ fn startup(main: &Row) -> gtk::Widget {
 fn preferences(win: &gtk::ApplicationWindow, percentage: &gtk::Switch) -> Row {
     let p = page();
     let area = panel();
-    area.append(&label("Appearance", "section"));
+    p.add_css_class("preferences");
+    let appearance = col(9);
+    appearance.append(&label("Appearance", "group-heading"));
+    area.add_css_class("preference-list");
+    area.set_spacing(0);
+    area.append(&accent::picker(win));
     let battery = row(8);
     let title = "Battery percentage";
     battery.append(&label(title, "card-title"));
@@ -296,30 +316,17 @@ fn preferences(win: &gtk::ApplicationWindow, percentage: &gtk::Switch) -> Row {
     });
     line.append(&s);
     area.append(&line);
-    let transparency = row(8);
-    let title = "Reduce transparency";
-    transparency.append(&label(title, "card-title"));
-    transparency.append(&spacer());
-    let reduce = gtk::Switch::new();
-    reduce.update_property(&[gtk::accessible::Property::Label(title)]);
-    reduce.set_active(!win.has_css_class("glass"));
-    let window = win.downgrade();
-    reduce.connect_active_notify(move |s| {
-        if let Some(win) = window.upgrade() {
-            if s.is_active() {
-                win.remove_css_class("glass");
-            } else {
-                win.add_css_class("glass");
-            }
-            save(
-                "transparency",
-                if s.is_active() { "reduced" } else { "full" },
-            );
-        }
-    });
-    transparency.append(&reduce);
-    area.append(&transparency);
-    p.append(&area);
+    for r in [&battery, &startup, &line] {
+        r.add_css_class("preference-row");
+    }
+    s.update_property(&[gtk::accessible::Property::Label("Reduce motion")]);
+    appearance.append(&area);
+    p.append(&appearance);
+    p.append(&alerts::settings());
+    p.append(&island::settings());
+    p.append(&desktop::proximity());
+    p.append(&aira::settings());
+    p.append(&media::settings());
     p.append(&ancs::settings());
     let about = panel();
     about.append(&art("Pomeveil", 66));
@@ -329,6 +336,64 @@ fn preferences(win: &gtk::ApplicationWindow, percentage: &gtk::Switch) -> Row {
     about.append(&copy(concat!("Version ",env!("CARGO_PKG_VERSION")," · Local USB and Bluetooth discovery. Profiles and notes stay on this computer. Use Connect to share tabs, text and files over Wi-Fi.")));
     p.append(&about);
     p
+}
+fn workspace(win: &gtk::ApplicationWindow) -> (Row, gtk::Stack) {
+    let sharing = share::Sharing::new(win);
+    let stack = gtk::Stack::builder()
+        .transition_type(gtk::StackTransitionType::Crossfade)
+        .transition_duration(220)
+        .build();
+
+    let devices = devices::Devices::new(win);
+    let main = navigation::shell(win, &stack, sharing.connect_button());
+    quick::register(win, &stack, "music", || {});
+    let connect = sharing.connect_button().downgrade();
+    quick::register(win, &stack, "connect", move || {
+        if let Some(b) = connect.upgrade() {
+            b.emit_clicked()
+        }
+    });
+    for name in PAGES {
+        let content = match name {
+            "Overview" => overview(&stack, &devices),
+            "AirPods" => tools::airpods(&devices),
+            "My Devices" => {
+                let p = page();
+                p.append(&devices.gallery());
+                p.append(&desktop::mirroring());
+                let live = col(12);
+                live.append(&devices.monitor.header());
+                live.append(&devices.monitor.devices);
+                p.append(&live);
+                let monitor = devices.monitor.clone();
+                quick::register(win, &stack, "refresh", move || {
+                    monitor.poll();
+                    let weak = live.downgrade();
+                    glib::idle_add_local_once(move || {
+                        if let Some(group) = weak.upgrade()
+                            && let Some(viewport) = group
+                                .ancestor(gtk::Viewport::static_type())
+                                .and_downcast::<gtk::Viewport>()
+                        {
+                            viewport.scroll_to(&group, None);
+                        }
+                    });
+                });
+                p.append(&devices.compatibility());
+                p
+            }
+            "File Sharing" => tools::files(win, &stack, &sharing),
+            "Notes & Clipboard" => clipboard::view(win, &stack, &sharing),
+            "Now Playing" => media::view(),
+            "Safari" => tools::browser(win, &stack, &sharing),
+            "iCloud" => cloud::page_content(),
+            _ => preferences(win, &devices.monitor.percentage),
+        };
+        let view = scrolled(&content);
+        view.set_hscrollbar_policy(gtk::PolicyType::Automatic);
+        stack.add_named(&view, Some(name));
+    }
+    (main, stack)
 }
 fn build(app: &gtk::Application, background: bool) {
     if let Some(win) = app
@@ -357,136 +422,30 @@ fn build(app: &gtk::Application, background: bool) {
         .default_height(758)
         .build();
     win.add_css_class("pomeveil");
-    if read("transparency").as_deref() != Some("reduced") {
-        win.add_css_class("glass");
-    }
     let blank = row(0);
     blank.set_visible(false);
     win.set_titlebar(Some(&blank));
-    let main = col(0);
-    let content = startup(&main);
-    content.add_css_class("base");
-    win.set_child(Some(&content));
-    let bar = row(10);
-    bar.add_css_class("bar");
-    bar.append(&controls(&win));
-    let brand = label("Pomeveil", "brand-name");
-    bar.append(&brand);
-    bar.append(&spacer());
-    let tabs = row(3);
-    tabs.add_css_class("tabs");
-    tabs.set_valign(Align::Center);
-    bar.append(&tabs);
-    bar.append(&spacer());
-    let title = label("Overview", "title");
-    title.set_visible(false);
-    let sharing = share::Sharing::new(&win);
-    bar.append(sharing.connect_button());
-    bar.append(&themes());
-    if gtk::Settings::default()
-        .unwrap()
-        .gtk_interface_color_scheme()
-        == gtk::InterfaceColorScheme::Dark
-    {
-        win.add_css_class("dark")
-    }
-    main.append(&handle(&bar));
-    main.append(&title);
-    let stack = gtk::Stack::builder()
-        .transition_type(gtk::StackTransitionType::Crossfade)
-        .transition_duration(220)
-        .build();
-    main.append(&stack);
-    let devices = devices::Devices::new(&win);
-    let mut nav = Vec::new();
-    for (index, name) in PAGES.iter().copied().enumerate() {
-        let b = button("nav", &icon(name, 20));
-        b.update_property(&[gtk::accessible::Property::Label(name)]);
-        navigate(&stack, &b, name);
-        b.set_tooltip_text(Some(name));
-
-        if index == 0 {
-            b.add_css_class("selected")
-        }
-        tabs.append(&b);
-        nav.push(b);
-        let content = match name {
-            "Overview" => overview(&stack, &devices),
-            "AirPods" => tools::airpods(&devices),
-            "My Devices" => {
-                let p = page();
-                p.append(&devices.gallery());
-                p.append(&devices.monitor.header());
-                p.append(&devices.monitor.devices);
-                p.append(&devices.compatibility());
-                p
-            }
-            "File Sharing" => tools::files(&win, &sharing),
-            "Notes & Clipboard" => clipboard::view(&win, &sharing),
-            "Now Playing" => media::view(),
-            "Safari" => tools::browser(&sharing),
-            "iCloud" => cloud::page_content(),
-            _ => preferences(&win, &devices.monitor.percentage),
-        };
-        stack.add_named(&scrolled(&content), Some(name));
-    }
-    stack.connect_visible_child_name_notify(move |s| {
-        if let Some(name) = s.visible_child_name() {
-            title.set_text(&name);
-            title.set_visible(name != "Overview" && name != "My Devices");
-            if let Some(sc) = s.visible_child().and_downcast::<gtk::ScrolledWindow>() {
-                glib::idle_add_local_once(move || sc.vadjustment().set_value(0.));
-            }
-            for (i, b) in nav.iter().enumerate() {
-                if PAGES[i] == name.as_str() {
-                    b.add_css_class("selected")
-                } else {
-                    b.remove_css_class("selected")
-                }
-            }
-        }
-    });
-    let keys = gtk::EventControllerKey::new();
-    let weak = stack.downgrade();
-    keys.connect_key_pressed(move |_, key, _, mods| {
-        if mods.contains(gdk::ModifierType::CONTROL_MASK)
-            && let Some(i) = key.to_unicode().and_then(|c| c.to_digit(10))
-            && (1..=PAGES.len() as u32).contains(&i)
-            && let Some(s) = weak.upgrade()
-        {
-            s.set_visible_child_name(PAGES[i as usize - 1]);
-            return glib::Propagation::Stop;
-        }
-        glib::Propagation::Proceed
-    });
-    win.add_controller(keys);
-    win.connect_realize(move |w| {
-        let weak = w.downgrade();
-        let brand = brand.clone();
-        if let Some(surface) = w.surface() {
-            surface.connect_layout(move |_, width, height| {
-                let Some(w) = weak.upgrade() else { return };
-                for (class, active) in [
-                    ("short", height < 710),
-                    ("narrow", width < 935),
-                    ("wide", width > 1250 && height > 815),
-                ] {
-                    if active {
-                        w.add_css_class(class)
-                    } else {
-                        w.remove_css_class(class)
-                    }
-                }
-                brand.set_visible(width >= 935);
-            });
-        }
-    });
+    let (main, _) = workspace(&win);
+    win.set_child(Some(&startup(&main)));
     let tray_ready = tray::install(&win);
     if !background || !tray_ready {
         win.present();
     }
 }
 fn main() -> glib::ExitCode {
+    if let Some(status) = cli::run() {
+        return status;
+    }
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--disable-proximity")
+    {
+        return if save("proximity", "off") {
+            glib::ExitCode::SUCCESS
+        } else {
+            glib::ExitCode::FAILURE
+        };
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == "--daemon")
@@ -509,16 +468,6 @@ fn main() -> glib::ExitCode {
             }
         };
     }
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "--status")
-    {
-        return if backend::status() {
-            glib::ExitCode::SUCCESS
-        } else {
-            glib::ExitCode::FAILURE
-        };
-    }
     let app = gtk::Application::builder()
         .application_id("io.pomeveil.Desktop")
         .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
@@ -531,10 +480,45 @@ fn main() -> glib::ExitCode {
         "Start in the system tray",
         None,
     );
-    app.connect_startup(|app| app.set_accels_for_action("win.quit", &["<Primary>q"]));
+    app.add_main_option(
+        "action",
+        glib::Char::from(0),
+        glib::OptionFlags::NONE,
+        glib::OptionArg::String,
+        "Open a Quick Action",
+        Some("NAME"),
+    );
+    app.connect_shutdown(|_| aira::stop());
+    app.connect_startup(|app| {
+        for (id, key) in [
+            ("quit", "<Primary>q"),
+            ("actions", "<Primary><Shift>p"),
+            ("history", "<Primary><Shift>h"),
+            ("refresh", "<Primary>r"),
+        ] {
+            app.set_accels_for_action(&format!("win.{id}"), &[key]);
+        }
+    });
     app.connect_activate(|app| build(app, false));
     app.connect_command_line(|app, command| {
-        if command.options_dict().contains("background") {
+        let options = command.options_dict();
+        if let Ok(Some(id)) = options.lookup::<String>("action") {
+            if options.contains("background") || !quick::COMMANDS.iter().any(|cmd| cmd.id == id) {
+                return glib::ExitCode::from(2);
+            }
+            app.activate();
+            let Some(win) = app
+                .windows()
+                .into_iter()
+                .find_map(|w| w.downcast::<gtk::ApplicationWindow>().ok())
+            else {
+                return glib::ExitCode::FAILURE;
+            };
+            if let Some(startup) = win.child().and_downcast::<gtk::Stack>() {
+                startup.set_visible_child_name("main");
+            }
+            gio::prelude::ActionGroupExt::activate_action(&win, &id, None);
+        } else if options.contains("background") {
             if !command.is_remote() {
                 build(app, true);
             }

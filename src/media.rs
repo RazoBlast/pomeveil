@@ -1,7 +1,11 @@
+mod art;
+mod avrcp;
+mod mpris;
 use crate::{
     gatt::{Input, Link, Service},
     ui::*,
 };
+pub(crate) use art::Cover;
 use gtk::{Align, Box as Row, glib, prelude::*};
 use std::{
     cell::Cell,
@@ -15,11 +19,11 @@ const MEDIA: Service = Service {
     source: REMOTE,
     data: "2f7cabce-808d-411f-9a0c-bb92ba96c102",
     control: REMOTE,
-    waiting: "Connect a paired iPhone with Apple Media Service over Bluetooth.",
+    waiting: "Connect a paired iPhone with Bluetooth media sharing.",
     advice: "Couldn’t subscribe to iPhone media. Reconnecting…",
 };
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Track {
     connected: bool,
     app: String,
@@ -27,10 +31,12 @@ struct Track {
     artist: String,
     album: String,
     duration: Option<f64>,
+    volume: Option<f64>,
     playback: Option<Playback>,
     commands: Vec<u8>,
 }
 
+#[derive(Clone)]
 struct Playback {
     state: u8,
     rate: f64,
@@ -76,6 +82,7 @@ impl Track {
         }
         match (*entity, *attr) {
             (0, 0) => self.app = value,
+            (0, 2) => self.volume = number(&value).filter(|n| (0.0..=1.0).contains(n)),
             (0, 1) => self.playback = Playback::parse(&value),
             (2, 0) => self.artist = value,
             (2, 1) => self.album = value,
@@ -106,7 +113,99 @@ fn clock(s: f64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
+thread_local! {
+ static MPRIS: Cell<bool>=Cell::new(crate::read("mpris").as_deref()!=Some("off"));
+ static ART: Cell<bool>=Cell::new(crate::read("album-art").as_deref()==Some("on"));
+}
+pub fn settings() -> Row {
+    let panel = panel();
+    panel.append(&label("Now Playing", "section"));
+    for (name, key, setting) in [
+        ("Linux media controls (MPRIS)", "mpris", &MPRIS),
+        ("Look up album covers", "album-art", &ART),
+    ] {
+        let line = row(8);
+        line.append(&label(name, "card-title"));
+        line.append(&spacer());
+        let s = gtk::Switch::new();
+        s.set_active(setting.get());
+        s.update_property(&[gtk::accessible::Property::Label(name)]);
+        s.connect_active_notify(move |s| {
+            setting.set(s.is_active());
+            crate::save(key, if s.is_active() { "on" } else { "off" });
+        });
+        line.append(&s);
+        panel.append(&line);
+    }
+    panel.append(&copy("MPRIS shares iPhone playback with local media apps. Cover lookup sends the artist and song title to Apple’s iTunes Search service."));
+    panel
+}
+
+enum Transport {
+    Apple(Link),
+    Classic(avrcp::Player),
+}
+impl Transport {
+    async fn open() -> Result<Self, &'static str> {
+        let error = match Link::open(MEDIA).await {
+            Ok(link) if register(&link).await => return Ok(Self::Apple(link)),
+            Ok(link) => {
+                link.stop().await;
+                MEDIA.advice
+            }
+            Err(e) => e,
+        };
+        avrcp::Player::open().await.map(Self::Classic).ok_or(error)
+    }
+    async fn send(&self, cmd: u8) -> bool {
+        match self {
+            Self::Apple(l) => l.write(vec![cmd]).await,
+            Self::Classic(p) => p.send(cmd).await,
+        }
+    }
+    async fn poll(&mut self, track: &mut Track, check: bool) -> Option<bool> {
+        match self {
+            Self::Classic(player) => player.poll(track, check).await,
+            Self::Apple(link) => {
+                let mut changed = false;
+                for packet in link.input.try_iter() {
+                    match packet {
+                        Input::Lost => return None,
+                        Input::Source(bytes) => track.commands = bytes,
+                        Input::Data(bytes) => track.update(&bytes),
+                    }
+                    changed = true;
+                }
+                if check {
+                    if !link.current().await {
+                        return None;
+                    }
+                    if track.title.is_empty()
+                        && let Some(player) = avrcp::Player::open().await
+                    {
+                        let mut other = Track::default();
+                        if player.poll(&mut other, true).await.is_some()
+                            && !other.title.is_empty()
+                            && (other.playing() || !track.playing())
+                        {
+                            if let Self::Apple(old) = std::mem::replace(self, Self::Classic(player))
+                            {
+                                old.stop().await;
+                            }
+                            *track = other;
+                            return Some(true);
+                        }
+                    }
+                }
+                Some(changed)
+            }
+        }
+    }
+}
+
 struct Player {
+    cover: gtk::Image,
+    disc: Row,
     title: gtk::Label,
     subtitle: gtk::Label,
     source: gtk::Label,
@@ -120,6 +219,16 @@ struct Player {
 }
 
 impl Player {
+    fn artwork(&self, cover: Option<&std::sync::Arc<Cover>>) {
+        self.cover.set_visible(cover.is_some());
+        self.disc.set_visible(cover.is_none());
+        if let Some(art) = cover {
+            self.cover.set_paintable(Some(&art.texture()));
+        } else {
+            self.cover.clear();
+        }
+        crate::island::cover(cover.cloned());
+    }
     fn show(&self, t: &Track, message: &str) {
         self.info.set_text(message);
         self.info.set_visible(!message.is_empty());
@@ -177,25 +286,41 @@ impl Player {
         self.total.set_text(&clock(total));
         self.progress.set_fraction(elapsed / total);
     }
-    async fn listen(&self, link: &Link) -> &'static str {
-        if !register(link).await {
-            return MEDIA.advice;
-        }
+    async fn listen(&self, link: &mut Transport) -> &'static str {
         let mut track = Track {
             connected: true,
             ..Track::default()
         };
         self.show(&track, "Start playback on your iPhone.");
         let mut checked = Instant::now();
-        while self.title.is_mapped() {
-            let mut changed = false;
-            for packet in link.input.try_iter() {
-                match packet {
-                    Input::Lost => return "Connection changed. Reconnecting…",
-                    Input::Source(bytes) => track.commands = bytes,
-                    Input::Data(bytes) => track.update(&bytes),
+        let mut art = art::Lookup::default();
+        let mut service = None;
+        let mut retry = Instant::now();
+        while self.title.is_mapped() || crate::island::enabled() || MPRIS.get() {
+            let check = checked.elapsed() > Duration::from_secs(8);
+            let Some(changed) = link.poll(&mut track, check).await else {
+                return "Connection changed. Reconnecting…";
+            };
+            if check {
+                checked = Instant::now();
+            }
+            let new_art = art.tick(&track, ART.get());
+            if new_art {
+                self.artwork(art.cover.as_ref());
+            }
+            let mut publish = changed || new_art;
+            if !MPRIS.get() {
+                service = None;
+            } else if service.is_none() && Instant::now() >= retry {
+                service = mpris::Service::open().await.ok();
+                publish = true;
+                retry = Instant::now() + Duration::from_secs(10);
+            }
+            if let Some(bus) = &service {
+                if publish {
+                    bus.publish(&track, art.cover.as_ref().map(|a| a.url.as_str()));
                 }
-                changed = true;
+                bus.dispatch(link, &track).await;
             }
             if changed {
                 let message = if track.title.is_empty() && !track.playing() {
@@ -207,25 +332,39 @@ impl Player {
             } else {
                 self.tick(&track);
             }
-            if let Some(index) = self.pending.take() {
+            let progress = track
+                .duration
+                .zip(track.playback.as_ref())
+                .map(|(d, p)| (100. * p.position() / d).clamp(0., 100.) as u8);
+            crate::island::music(
+                &track.title,
+                if track.artist.is_empty() {
+                    &track.app
+                } else {
+                    &track.artist
+                },
+                track.playing(),
+                [
+                    track.commands.contains(&4),
+                    track.toggle().is_some(),
+                    track.commands.contains(&3),
+                ],
+                progress,
+            );
+            let remote = crate::island::media_command();
+            if let Some(index) = self.pending.take().or(remote) {
                 let command = match index {
                     0 => Some(4),
                     1 => track.toggle(),
                     _ => Some(3),
                 };
                 if let Some(cmd) = command.filter(|c| track.commands.contains(c))
-                    && !link.write(vec![cmd]).await
+                    && !link.send(cmd).await
                 {
                     self.info
                         .set_text("The iPhone didn’t confirm that command.");
                     self.info.set_visible(true);
                 }
-            }
-            if checked.elapsed() > Duration::from_secs(8) {
-                if !link.current().await {
-                    return "Waiting for your iPhone…";
-                }
-                checked = Instant::now();
             }
             glib::timeout_future(Duration::from_millis(180)).await;
         }
@@ -234,7 +373,7 @@ impl Player {
 }
 
 async fn register(link: &Link) -> bool {
-    link.register(vec![0, 0, 1]).await && link.register(vec![2, 0, 1, 2, 3]).await
+    link.register(vec![0, 0, 1, 2]).await && link.register(vec![2, 0, 1, 2, 3]).await
 }
 
 fn line(style: &str) -> gtk::Label {
@@ -260,6 +399,13 @@ pub fn view() -> Row {
     mark.set_hexpand(true);
     disc.append(&mark);
     body.append(&disc);
+    let cover = gtk::Image::new();
+    cover.set_pixel_size(164);
+    cover.set_halign(Align::Center);
+    cover.add_css_class("album-cover");
+    cover.set_overflow(gtk::Overflow::Hidden);
+    cover.set_visible(false);
+    body.append(&cover);
     let source = line("secondary");
     let title = line("track-title");
     let subtitle = line("secondary");
@@ -307,6 +453,8 @@ pub fn view() -> Row {
     card.append(&body);
     page.append(&card);
     let player = Rc::new(Player {
+        cover,
+        disc,
         source,
         title,
         subtitle,
@@ -327,32 +475,31 @@ pub fn view() -> Row {
         });
     }
     player.show(&Track::default(), "Checking Bluetooth…");
-    let running = Rc::new(Cell::new(false));
-    page.connect_map(move |_| {
-        if running.replace(true) {
-            return;
-        }
-        let player = player.clone();
-        let running = running.clone();
-        glib::spawn_future_local(async move {
-            while player.title.is_mapped() {
-                let status = match Link::open(MEDIA).await {
-                    Ok(link) => {
-                        let status = player.listen(&link).await;
-                        player.pending.take();
-                        player.show(&Track::default(), "Checking Bluetooth…");
-                        link.stop().await;
-                        status
-                    }
-                    Err(e) => e,
-                };
-                if !status.is_empty() {
-                    player.show(&Track::default(), status);
-                    glib::timeout_future(Duration::from_secs(4)).await;
-                }
+    glib::spawn_future_local(async move {
+        loop {
+            if !player.title.is_mapped() && !crate::island::enabled() && !MPRIS.get() {
+                glib::timeout_future(Duration::from_millis(350)).await;
+                continue;
             }
-            running.set(false);
-        });
+            let status = match Transport::open().await {
+                Ok(mut link) => {
+                    let status = player.listen(&mut link).await;
+                    player.pending.take();
+                    player.artwork(None);
+                    crate::island::music("", "", false, [false; 3], None);
+                    player.show(&Track::default(), "Checking Bluetooth…");
+                    if let Transport::Apple(l) = link {
+                        l.stop().await;
+                    }
+                    status
+                }
+                Err(e) => e,
+            };
+            if !status.is_empty() {
+                player.show(&Track::default(), status);
+                glib::timeout_future(Duration::from_secs(4)).await;
+            }
+        }
     });
     page
 }
@@ -413,7 +560,7 @@ mod tests {
             link.stop().await;
             assert!(
                 registered && player && track,
-                "Missing player or track updates"
+                "Media registration={registered}, player update={player}, track update={track}"
             );
         });
     }

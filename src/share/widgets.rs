@@ -169,10 +169,8 @@ impl Sharing {
 
     fn panel(&self) {
         let d = &self.0;
-        if d.parent.upgrade().is_some_and(|p| p.has_css_class("dark")) {
-            d.popup.add_css_class("dark")
-        } else {
-            d.popup.remove_css_class("dark")
+        if let Some(parent) = d.parent.upgrade() {
+            crate::accent::inherit(&d.popup, &parent);
         }
         let area = &d.content;
         gtk::prelude::GtkWindowExt::set_focus(&d.popup, None::<&gtk::Widget>);
@@ -357,11 +355,9 @@ impl Sharing {
         }
         d.tabs.set_visible(!items.tabs.is_empty());
         d.files.set_visible(!items.files.is_empty());
-        if !items.tabs.is_empty() {
-            d.tabs.append(&section("Tabs from Safari"))
-        }
         for link in items.tabs.into_iter().rev() {
             let line = entry(&link);
+            line.prepend(&icon("Safari", 18));
             let open = action("Open", "soft");
             open.connect_clicked(move |b| {
                 let win = b.root().and_downcast::<gtk::Window>();

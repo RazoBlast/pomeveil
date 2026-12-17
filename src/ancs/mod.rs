@@ -1,15 +1,14 @@
-mod overlay;
-mod paint;
-mod protocol;
+pub(crate) mod overlay;
+pub(crate) mod paint;
+pub(crate) mod protocol;
 
 use crate::gatt::{Input, Link, NOTIFICATIONS};
+use crate::island;
 use crate::{load, save, ui::*};
 use gtk::{glib, prelude::*};
-use overlay::Overlay;
 use protocol::{Banner, CALL, Event, Feed};
 use std::{
     collections::VecDeque,
-    sync::mpsc::TryRecvError,
     time::{Duration, Instant},
 };
 
@@ -57,6 +56,7 @@ pub fn settings() -> gtk::Box {
                 Err(e) => status(&state, e),
                 Ok(link) => {
                     let message = listen(&link, &toggle, &state).await;
+                    island::notification(None);
                     status(&state, message);
                     link.stop().await;
                 }
@@ -70,7 +70,6 @@ pub fn settings() -> gtk::Box {
 }
 
 async fn listen(link: &Link, toggle: &gtk::Switch, state: &gtk::Label) -> &'static str {
-    let overlay = Overlay::start();
     let mut feed = Feed::default();
     let mut pending = VecDeque::<Banner>::new();
     let mut showing: Option<(Event, Instant)> = None;
@@ -92,7 +91,7 @@ async fn listen(link: &Link, toggle: &gtk::Switch, state: &gtk::Label) -> &'stat
                         pending.retain(|b| b.event.uid != uid);
                         if showing.is_some_and(|(e, _)| e.uid == uid) {
                             showing = None;
-                            let _ = overlay.display.send(None);
+                            island::notification(None);
                         }
                     }
                 }
@@ -121,11 +120,11 @@ async fn listen(link: &Link, toggle: &gtk::Switch, state: &gtk::Label) -> &'stat
         }
         if showing.is_some_and(|(_, until)| Instant::now() >= until) {
             showing = None;
-            let _ = overlay.display.send(None);
+            island::notification(None);
         }
-        match overlay.clicks.try_recv() {
-            Err(TryRecvError::Disconnected) => return DISPLAY_ERROR,
-            Ok((event, choice)) if showing.is_some_and(|(e, _)| e == event) => {
+        match island::response() {
+            Err(()) => return DISPLAY_ERROR,
+            Ok(Some((event, choice))) if showing.is_some_and(|(e, _)| e == event) => {
                 if let Some(action) = event.action(choice)
                     && !link.write(action).await
                 {
@@ -135,7 +134,7 @@ async fn listen(link: &Link, toggle: &gtk::Switch, state: &gtk::Label) -> &'stat
                     );
                 } else {
                     showing = None;
-                    let _ = overlay.display.send(None);
+                    island::notification(None);
                 }
                 continue;
             }
@@ -144,11 +143,13 @@ async fn listen(link: &Link, toggle: &gtk::Switch, state: &gtk::Label) -> &'stat
         if showing.is_none()
             && let Some(b) = pending.pop_front()
         {
-            let ttl = if b.event.category == CALL { 90 } else { 8 };
+            let ttl = if b.event.category == CALL {
+                90
+            } else {
+                island::duration()
+            };
             showing = Some((b.event, Instant::now() + Duration::from_secs(ttl)));
-            if overlay.display.send(Some(b)).is_err() {
-                return DISPLAY_ERROR;
-            }
+            island::notification(Some(b));
         }
         if let Some(request) = feed.next()
             && !link.write(request).await

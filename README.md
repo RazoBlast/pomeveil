@@ -252,4 +252,4 @@ The [website](docs/index.html) uses HTML, Bootstrap 5.3.3, CSS and JavaScript. A
 
 After pushing the branch containing `docs/index.html`, select **Settings → Pages → Deploy from a branch**, choose that branch and **/docs**, then save. See [GitHub’s publishing guide](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
 
-The GitHub button and clone command default to the `Development` branch of [razoblast/pomeveil](https://github.com/razoblast/pomeveil/tree/Development). For a custom domain, set the `pomeveil-repository` meta tag in [index.html](docs/index.html) to the complete HTTPS GitHub repository URL. Visitors can also enter it in the installation guide. No build or Node.js installation is needed for the site.
+The installation guide links to [razoblast/pomeveil](https://github.com/razoblast/pomeveil) and clones the `Development` branch. No build or Node.js installation is needed for the site.

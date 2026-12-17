@@ -60,10 +60,9 @@ article p{max-width:34ch}
 .guides button{border:1px solid #424242;text-align:left;padding:12px 20px;border-radius:13px;width:80%;font-weight:500}
 .guides button[aria-pressed=true]{background:white;color:#111}
 .guides button:hover{border-color:#aaa}
-#repository{scroll-margin:90px}
-input.form-control{background:#222;border-color:#555;color:white;margin:9px 0}
-input.form-control:focus{background:#1e1e1e;color:white;border-color:white;box-shadow:0 0 0 3px #ffffff33}
-input.form-control::placeholder{color:#aaa}
+#repository a{display:inline-flex;align-items:center;gap:10px;overflow-wrap:anywhere;font-size:clamp(14px,2vw,18px)}
+#repository svg{flex-shrink:0}
+#repository a:hover{text-decoration:underline;text-underline-offset:4px}
 #steps h3{margin-top:32px}
 pre{position:relative;background:#202020;border:1px solid #383838;border-radius:12px;color:white;padding:18px 73px 18px 18px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
 pre button{position:absolute;top:10px;right:10px;padding:8px;font:13px sans-serif;color:#ccc}

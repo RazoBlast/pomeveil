@@ -36,12 +36,7 @@ switcher('.choices', ({image,alt}) => {
     shot.animate([{opacity:.3,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:300});
 });
 
-const repo = $('#repo');
-const configured = document.querySelector('meta[name=pomeveil-repository]').content;
-const host = location.hostname.match(/^([a-z0-9-]+)\.github\.io$/i);
-const project = location.pathname.split('/')[1];
-if (configured) repo.value = configured;
-else if (host && project && project !== 'index.html') repo.value = 'https://github.com/'+host[1]+'/'+project;
+const repo = $('#repository a').href;
 
 let guide = 'desktop';
 function step(title, description, command) {
@@ -73,13 +68,6 @@ function step(title, description, command) {
   $('#steps').append(pre);
 }
 function instructions() {
-  const url = repo.value.trim().replace(/\/$/,'').replace(/\.git$/,'');
-  const valid = /^https:\/\/github\.com\/[a-z0-9][a-z0-9-]*\/[a-z0-9_-][\w.-]*$/i.test(url);
-  repo.setAttribute('aria-invalid',String(Boolean(url && !valid)));
-  $('[data-repo]').href = valid ? url+'/tree/Development' : '#repository';
-  $('#repo-note').textContent = valid ? 'Clone the Development branch once, then run the remaining commands in pomeveil.' :
-    url ? 'Enter an HTTPS GitHub repository URL without a branch or query.' :
-    'Paste the GitHub URL to generate a clone command, or start in a downloaded checkout.';
   $('#steps').replaceChildren();
   if (guide === 'extras') {
     step('Drive and screen mirroring','After installing the desktop app on x86-64 Linux, prepare rclone and UxPlay. You’ll need CMake, Ninja, bsdtar, OpenSSL, libplist and GStreamer development files. See the README for playback plugins and keyring requirements.', 'bash setup-desktop.sh');
@@ -88,7 +76,7 @@ function instructions() {
   }
   step('1. Prepare your system','On Arch Linux, install the packages below. On other distributions, use their equivalents, including GTK development headers. Check that GTK is at least 4.20. If you already use rustup, omit rust and use the stable toolchain.',
     'sudo pacman -S --needed base-devel git rust cmake pkgconf gtk4 librsvg python python-pip curl bluez libimobiledevice usbmuxd\npkg-config --modversion gtk4');
-  step('2. Get the source',valid ? 'Use an empty destination folder for the clone. Skip this step if you already have the source.' : 'Download and extract the project, then open a terminal in the folder containing Cargo.toml. You can also enter the repository URL above.',valid ? 'git clone --branch Development '+url+'.git\ncd '+url.split('/').pop() : null);
+  step('2. Get the source','Clone the Development branch. Skip this step if you already have the checkout.', 'git clone --branch Development '+repo+'.git\ncd pomeveil');
   if (guide === 'terminal') {
     step('3. Build and check devices','This builds the same executable. Headless commands run without a display or desktop session. GTK libraries are still required.', 'cargo build --release --locked\n./target/release/pomeveil --headless status');
     step('4. Watch for changes','Stream JSON readings until you press Ctrl+C. Bluetooth uses the system D-Bus and BlueZ.', './target/release/pomeveil --headless watch --source bluetooth --interval 5 --json');
@@ -97,7 +85,5 @@ function instructions() {
     step('4. Connect a device','Use a USB data cable or pair your phone in Linux Bluetooth settings. Open My Devices → Live Connections and check the readings.', '~/.local/bin/pomeveil --status');
   }
 }
-repo.addEventListener('input',instructions);
-$('[data-repo]').addEventListener('click',()=>{if ($('[data-repo]').hash) repo.focus();});
 switcher('.guides', data => {guide = data.guide;instructions();});
 instructions();

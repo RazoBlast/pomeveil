@@ -151,15 +151,26 @@ Hyprlock uses the Wayland session lock protocol and PAM on your existing session
 
 ## Aira
 
-**Settings → Aira** is off by default. Enable it for a separate round waveform button beside Dynamic Island. Click the button to speak. The monochrome assistant panel opens at the top right of the selected display while music and other activity remain on the island. Recording stops after a pause or ten seconds. Click the assistant card to cancel. You can also type a question in Settings. **Fullscreen glow** opens a larger view, dismissed by click or Escape. **Speak answers** controls the English Kokoro voice. The voice engine loads during the request and streams sentence audio to the default PipeWire output. Answers may be spoken aloud, including calendar details.
+**Settings → Aira** is off by default. Enable it for a separate round waveform button beside Dynamic Island. Click the button to speak. The monochrome assistant panel opens at the top right of the selected display while music and other activity remain on the island. Recording stops after a pause of about a second or twenty seconds of recording. Click the assistant card to cancel. You can also type a question in Settings. **Fullscreen glow** opens a larger view, dismissed by click or Escape. **Speak answers** controls the English Kokoro voice. The voice engine loads during the request and streams sentence audio to the default PipeWire output. Answers may be spoken aloud, including calendar details.
 
 Try “What’s my phone battery?”, “What's playing?”, “Pause the music”, “Next track” or “What’s on my calendar tomorrow?”. The assistant can use the island’s device and media state and the synced local calendar for today or tomorrow. Playback requests use the controls advertised by the iPhone. Other questions go to a local Qwen3 model that has no shell or device access. Model answers can be wrong.
 
+Voice and typed commands work the same way. Check the active recognizer in Settings → Aira. New installations use Distil-Whisper Large v3.5 for English recognition on the CPU (about 504 MiB to download). To upgrade, rerun setup with your existing Qwen size and restart Pomeveil. If the large model is missing or incomplete, Aira looks for Whisper Small English and then Tiny English.
+
+| Say or type | Result |
+| --- | --- |
+| Open Firefox | Launch a visible installed app by its menu name. Ambiguous names are rejected. |
+| Look up lunar eclipses | Search DuckDuckGo in your default browser. |
+| Write down: Buy milk tomorrow. | Open the transcript in an editable window. |
+| Draft a short thank-you email | Generate an editable draft locally. |
+
+Use **Copy draft** before closing the draft window to keep your edits. Drafts are unsaved and never sent automatically. Aira does not run shell commands or execute generated text.
+
 **Settings → Aira → GPU compute** is off by default. Enable it for Vulkan inference on all three Qwen models. Whisper and Kokoro stay on the CPU. For a new GPU installation use `python3 setup-aira.py --vulkan 0.6B 1.7B 4B` with glslc, the Vulkan loader and a working Vulkan driver. If offload fails, Aira reports it. Turn the switch off to use the separate CPU runtime.
 
-The optional runtime defaults to CPU inference on x86-64 Linux. From the checkout, run `python3 setup-aira.py 0.6B 1.7B 4B` or supply only the desired sizes. Setup needs Python 3.12+, curl, CMake, Ninja and C/C++ compilers. It verifies SHA-256 hashes and installs the tools and models into `.aira` in this checkout. Keep that directory with your build or set `POMEVEIL_AIRA_DIR` to its absolute location. Voice requires PipeWire’s pw-record and pw-play plus FFmpeg. If upgrading from the original file-based voice helper, rerun setup for your chosen size to rebuild the streaming helper. No model server or network is required during use. Recordings, transcriptions and prompts use a private temporary directory for each request, removed after processing. Turning the switch off cancels active work. The installed weights stay on disk.
+The optional runtime defaults to CPU inference on x86-64 Linux. From the checkout, run `python3 setup-aira.py 0.6B 1.7B 4B` or supply only the desired sizes. Setup needs Python 3.12+, curl, CMake, Ninja and C/C++ compilers. It verifies SHA-256 hashes and installs the tools and models into `.aira` in this checkout. Keep that directory with your build or set `POMEVEIL_AIRA_DIR` to its absolute location. Voice requires PipeWire’s pw-record and pw-play plus FFmpeg. If upgrading from the original file-based voice helper, rerun setup for your chosen size to rebuild the streaming helper. Speech and text generation run offline. An explicit web search opens your browser and sends the query to DuckDuckGo. Recordings, transcriptions and prompts use a private temporary directory for each request, removed after processing. Turning the switch off cancels active work. The installed weights stay on disk.
 
-The local engines are [llama.cpp](https://github.com/ggml-org/llama.cpp), [Whisper tiny.en](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/whisper/tiny.en.html) and [Kokoro](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/kokoro.html) through sherpa-onnx. All three Qwen3 choices use Q4_K_M weights from [Unsloth 0.6B](https://huggingface.co/unsloth/Qwen3-0.6B-GGUF), [Unsloth 1.7B](https://huggingface.co/unsloth/Qwen3-1.7B-GGUF) and [Qwen 4B](https://huggingface.co/Qwen/Qwen3-4B-GGUF).
+The local engines are [llama.cpp](https://github.com/ggml-org/llama.cpp), [Distil-Whisper Large v3.5](https://huggingface.co/distil-whisper/distil-large-v3.5) and [Kokoro](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/kokoro.html) through sherpa-onnx. All three Qwen3 choices use Q4_K_M weights from [Unsloth 0.6B](https://huggingface.co/unsloth/Qwen3-0.6B-GGUF), [Unsloth 1.7B](https://huggingface.co/unsloth/Qwen3-1.7B-GGUF) and [Qwen 4B](https://huggingface.co/Qwen/Qwen3-4B-GGUF).
 
 ## Now Playing
 

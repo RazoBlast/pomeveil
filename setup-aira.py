@@ -70,7 +70,7 @@ sherpa = "sherpa-onnx-v1.12.20-linux-x64-shared"
 for tag, name, digest in [
     ("v1.12.20", sherpa, "13a2c502f5ef373f514a5fc5c5ad03cc0798dcb564a6f8cbd54f8f6ce9e47462"),
     ("tts-models", "kokoro-en-v0_19", "912804855a04745fa77a30be545b3f9a5d15c4d66db00b88cbcd4921df605ac7"),
-    ("asr-models", "sherpa-onnx-whisper-tiny.en", "2bd6cf965c8bb3e068ef9fa2191387ee63a9dfa2a4e37582a8109641c20005dd"),
+    ("asr-models", "sherpa-onnx-whisper-distil-large-v3.5", "ec874c7346d24ef8063e05430ede616d66d80a410360283099d0bdf659187b1d"),
 ]:
     filename = name + ".tar.bz2"
     archive = fetch(f"https://github.com/k2-fsa/sherpa-onnx/releases/download/{tag}/{filename}",

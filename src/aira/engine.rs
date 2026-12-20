@@ -13,7 +13,7 @@ use std::{
 
 pub type Result<T> = std::result::Result<T, &'static str>;
 pub const SIZES: [&str; 3] = ["0.6B", "1.7B", "4B"];
-const CAPTURE_SAMPLES: u64 = 16000 * 10;
+const CAPTURE_SAMPLES: u64 = 16000 * 20;
 
 // pw-record 1.6 exits with code 1 at the sample limit, even for a complete capture.
 fn capture_complete(status: ExitStatus, bytes: u64) -> bool {
@@ -32,6 +32,16 @@ fn model(i: usize) -> String {
 pub fn gpu_installed() -> bool {
     root().join("llama-vulkan").is_file()
 }
+pub fn recognizer() -> Option<&'static str> {
+    ["distil-large-v3.5", "small.en", "tiny.en"]
+        .into_iter()
+        .find(|name| {
+            let base = root().join(format!("sherpa-onnx-whisper-{name}"));
+            ["encoder.int8.onnx", "decoder.int8.onnx", "tokens.txt"]
+                .iter()
+                .all(|suffix| base.join(format!("{name}-{suffix}")).is_file())
+        })
+}
 pub fn ready(i: usize) -> bool {
     let root = root();
     [
@@ -39,11 +49,11 @@ pub fn ready(i: usize) -> bool {
         SHERPA,
         "voice",
         "kokoro-en-v0_19/model.onnx",
-        "sherpa-onnx-whisper-tiny.en/tiny.en-encoder.int8.onnx",
         &model(i),
     ]
     .iter()
     .all(|name| root.join(name).is_file())
+        && recognizer().is_some()
 }
 #[derive(Clone, Default)]
 pub struct Job {
@@ -133,7 +143,7 @@ impl Job {
             || {
                 gate.read_frames(&file);
                 gate.complete()
-                    || started.elapsed() >= Duration::from_secs(11)
+                    || started.elapsed() >= Duration::from_secs(21)
                     || (gate.levels.is_empty() && started.elapsed() >= Duration::from_secs(2))
             },
             |status| capture_complete(status, file.metadata().map_or(0, |m| m.len())),
@@ -151,19 +161,57 @@ impl Job {
         let mut ff = quiet("ffmpeg");
         ff.args(["-nostdin", "-f", "s16le", "-ar", "16000", "-ac", "1", "-i"])
             .arg(raw)
+            .args(["-af", "highpass=f=75"])
             .arg(dir.join("mic.wav"));
         self.run(&mut ff, "Couldn’t convert microphone audio.", || false)
     }
     pub fn transcribe(&self, dir: &Path) -> Result<String> {
+        let name = recognizer().ok_or("Install Whisper through setup-aira.py.")?;
+        let text = self.decode(dir, name)?;
+        if name == "distil-large-v3.5" {
+            let words = text.split_whitespace().collect::<Vec<_>>();
+            if words.len() >= 4
+                && words.len().is_multiple_of(2)
+                && words[..words.len() / 2] == words[words.len() / 2..]
+            {
+                if root()
+                    .join("sherpa-onnx-whisper-small.en/small.en-encoder.int8.onnx")
+                    .is_file()
+                {
+                    return self.decode(dir, "small.en");
+                }
+                return self.decode_long(dir, name, 1500);
+            }
+        }
+        Ok(text)
+    }
+    fn decode(&self, dir: &Path, name: &str) -> Result<String> {
+        // Short Distil-Whisper clips can loop without enough trailing context.
+        let padding = if name == "distil-large-v3.5" {
+            let frames = dir
+                .join("mic.wav")
+                .metadata()
+                .map_err(|_| "Audio unavailable")?
+                .len()
+                / 320;
+            1200_u64.saturating_sub(frames).max(300)
+        } else {
+            50
+        };
+        self.decode_long(dir, name, padding)
+    }
+    fn decode_long(&self, dir: &Path, name: &str, padding: u64) -> Result<String> {
         let mut cmd = quiet(root().join(SHERPA));
         let result = dir.join("words");
+        let base = format!("sherpa-onnx-whisper-{name}/{name}");
         cmd.args([
             "--num-threads=3",
             "--model-type=whisper",
-            "--whisper-tail-paddings=50",
-            "--whisper-encoder=sherpa-onnx-whisper-tiny.en/tiny.en-encoder.int8.onnx",
-            "--whisper-decoder=sherpa-onnx-whisper-tiny.en/tiny.en-decoder.int8.onnx",
-            "--tokens=sherpa-onnx-whisper-tiny.en/tiny.en-tokens.txt",
+            "--whisper-language=en",
+            &format!("--whisper-tail-paddings={padding}"),
+            &format!("--whisper-encoder={base}-encoder.int8.onnx"),
+            &format!("--whisper-decoder={base}-decoder.int8.onnx"),
+            &format!("--tokens={base}-tokens.txt"),
         ])
         .arg(dir.join("mic.wav"))
         .stderr(output(&result)?);
@@ -177,9 +225,24 @@ impl Job {
             .ok_or("I didn’t catch that. Try again.")
     }
     pub fn answer(&self, dir: &Path, question: &str, i: usize, gpu: bool) -> Result<String> {
+        self.generate(dir, question, i, gpu, false)
+    }
+    pub fn generate(
+        &self,
+        dir: &Path,
+        question: &str,
+        i: usize,
+        gpu: bool,
+        draft: bool,
+    ) -> Result<String> {
         let prompt = dir.join("request");
         let question = question.replace("<|", "").replace("|>", "");
-        fs::write(&prompt,format!("<|im_start|>system\nYou are Aira, a local assistant. Give one concise, direct answer under 40 words, plain text. You have no tools. Never claim to perform actions or know personal information.<|im_end|>\n<|im_start|>user\n{question} /no_think<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n")).map_err(|_|"Couldn’t prepare the question.")?;
+        let system = if draft {
+            "Write only the requested draft in plain text, under 140 words. No introduction or commentary. You cannot send messages."
+        } else {
+            "You are Aira, a local assistant. Give one concise, direct answer under 40 words, plain text. You have no tools. Never claim to perform actions or know personal information."
+        };
+        fs::write(&prompt,format!("<|im_start|>system\n{system}<|im_end|>\n<|im_start|>user\n{question} /no_think<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n")).map_err(|_|"Couldn’t prepare the question.")?;
         let result = dir.join("reply");
         let mut cmd = quiet(root().join(if gpu { "llama-vulkan" } else { "llama-cli" }));
         let log = dir.join("compute");
@@ -200,7 +263,7 @@ impl Job {
             "-c",
             "2048",
             "-n",
-            "100",
+            if draft { "320" } else { "100" },
             "--temp",
             "0.6",
             "-f",
@@ -239,9 +302,8 @@ impl Job {
             .split("[end of text]")
             .next()
             .unwrap_or("")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
+            .trim()
+            .to_owned();
         if reply.is_empty() || reply.starts_with("<think>") {
             return Err("No answer returned. Try rephrasing.");
         }
@@ -339,7 +401,7 @@ struct SpeechGate {
 impl SpeechGate {
     fn read_frames(&mut self, file: &File) {
         let mut buf = [0u8; 640];
-        while self.levels.len() < 500
+        while self.levels.len() < CAPTURE_SAMPLES as usize / 320
             && file
                 .read_exact_at(&mut buf, self.levels.len() as u64 * 640)
                 .is_ok()
@@ -375,7 +437,7 @@ impl SpeechGate {
         }
     }
     fn complete(&self) -> bool {
-        self.voiced >= 6 && self.levels.len() - self.last_voice >= 33
+        self.voiced >= 6 && self.levels.len() - self.last_voice >= 53
     }
 }
 fn output(path: &Path) -> Result<File> {
@@ -414,11 +476,11 @@ mod tests {
     fn recorder_exit_requires_all_samples() {
         use std::os::unix::process::ExitStatusExt;
         let limit = ExitStatus::from_raw(1 << 8);
-        assert!(capture_complete(limit, 320000));
-        assert!(!capture_complete(limit, 319998));
+        assert!(capture_complete(limit, 640000));
+        assert!(!capture_complete(limit, 639998));
         assert!(!capture_complete(limit, 0));
-        assert!(!capture_complete(ExitStatus::from_raw(2 << 8), 320000));
-        assert!(!capture_complete(ExitStatus::from_raw(9), 320000));
+        assert!(!capture_complete(ExitStatus::from_raw(2 << 8), 640000));
+        assert!(!capture_complete(ExitStatus::from_raw(9), 640000));
         assert!(capture_complete(ExitStatus::from_raw(0), 64000));
     }
     #[test]
@@ -436,7 +498,7 @@ mod tests {
             };
             assert!(!add(noise, 50));
             assert!(!add(1850, 26));
-            assert!(!add(noise, 24));
+            assert!(!add(noise, 44));
             assert!(add(noise, 10));
         }
     }

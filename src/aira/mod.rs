@@ -1,3 +1,4 @@
+mod actions;
 mod engine;
 pub(crate) mod visual;
 use crate::{island, ui::*};
@@ -150,16 +151,33 @@ async fn process(
     }
     update("Thinking…", &input, true);
     let words = normalize(&input);
-    let answer = if let Some(text) = island::answer(&words) {
-        text
-    } else if words
-        .split_whitespace()
-        .any(|s| matches!(s, "calendar" | "schedule" | "agenda" | "appointments"))
-    {
-        crate::cloud::agenda(words.contains("tomorrow")).await
-    } else {
-        let d = tmp.clone();
-        task(job, move |j| j.answer(d.path(), &input, model, gpu)).await?
+    use actions::Action;
+    let answer = match actions::parse(&input) {
+        Some(Action::Launch(name)) => actions::launch(name)?,
+        Some(Action::Search(query)) => actions::search(query).await?,
+        Some(Action::Dictate(content)) => actions::draft(content),
+        Some(Action::Write(request)) => {
+            let d = tmp.clone();
+            let prompt = format!("Write {request}");
+            let draft = task(job, move |j| {
+                j.generate(d.path(), &prompt, model, gpu, true)
+            })
+            .await?;
+            actions::draft(&draft)
+        }
+        None => {
+            if let Some(text) = island::answer(&words) {
+                text
+            } else if words
+                .split_whitespace()
+                .any(|s| matches!(s, "calendar" | "schedule" | "agenda" | "appointments"))
+            {
+                crate::cloud::agenda(words.contains("tomorrow")).await
+            } else {
+                let d = tmp.clone();
+                task(job, move |j| j.answer(d.path(), &input, model, gpu)).await?
+            }
+        }
     };
     if job.cancelled() {
         return Err("Cancelled");
@@ -225,6 +243,13 @@ pub fn settings() -> Row {
         .sync_create()
         .build();
     panel.append(&controls);
+    controls.append(&copy(match engine::recognizer() {
+        Some("distil-large-v3.5") => "Speech recognition · Distil-Whisper Large v3.5 English",
+        Some("small.en") => "Speech recognition · Whisper Small English",
+        Some(_) => "Speech recognition · Whisper Tiny English. Rerun setup-aira.py to upgrade.",
+        None => "Speech recognition · Run setup-aira.py to install Whisper.",
+    }));
+    controls.append(&copy("Try “Open Firefox”, “Look up lunar eclipses”, “Write down…” or “Draft a thank-you note”. Searches go to DuckDuckGo in your browser. Drafts open for review."));
     let line = section("Qwen3 · 4-bit");
     let models =
         gtk::DropDown::from_strings(&["0.6B  ·  Light", "1.7B  ·  Balanced", "4B  ·  Quality"]);

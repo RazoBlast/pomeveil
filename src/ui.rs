@@ -215,11 +215,8 @@ pub fn hero(add: &gtk::Button) -> gtk::Overlay {
     let left = col(0);
     left.add_css_class("hero-copy");
     left.set_valign(Align::Center);
-    left.append(&label("Welcome to", "headline"));
-    let pomeveil = label("Pomeveil.", "headline");
-
-    left.append(&pomeveil);
-    let line = label("Your Apple devices, at home on Linux.", "tagline");
+    left.append(&label("Pomeveil", "headline"));
+    let line = label("Connect your Apple devices", "tagline");
     left.append(&line);
     left.append(add);
     let base = row(0);

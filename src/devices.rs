@@ -293,7 +293,7 @@ impl Devices {
         r.append(&cancel);
         r.append(&ok);
         p.append(&r);
-        d.set_child(Some(&p));
+        d.set_child(Some(&crate::glass::sheet(&p)));
         d.set_default_widget(Some(&ok));
         for (b, response) in [
             (remove, gtk::ResponseType::Reject),

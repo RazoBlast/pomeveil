@@ -1,3 +1,5 @@
+mod idle;
+pub(crate) mod mic;
 mod server;
 mod widgets;
 use std::{
@@ -53,6 +55,8 @@ type Shared = Arc<Mutex<Board>>;
 struct Session {
     url: String,
     fingerprint: String,
+    #[cfg(test)]
+    certificate: Vec<u8>,
     code: String,
     board: Shared,
     expires: Instant,

@@ -16,11 +16,24 @@ use url::Url;
 pub(crate) struct Cover {
     pub url: String,
     pub loaded: Instant,
+    pub tint: Option<[u8; 3]>,
     pixels: glib::Bytes,
     stride: i32,
     alpha: bool,
 }
 impl Cover {
+    #[cfg(test)]
+    pub fn synthetic(rgb: [u8; 3]) -> Self {
+        let pixels = glib::Bytes::from_owned(rgb.repeat(320 * 320));
+        Self {
+            url: String::new(),
+            loaded: Instant::now(),
+            tint: cover_tint(&pixels, 960, false),
+            pixels,
+            stride: 960,
+            alpha: false,
+        }
+    }
     pub fn texture(&self) -> gtk::gdk::MemoryTexture {
         use gtk::gdk::{MemoryFormat, MemoryTexture};
         let format = if self.alpha {
@@ -41,6 +54,40 @@ impl Cover {
             self.stride,
         )
     }
+}
+
+// Sample once on the lookup worker. Keep a saturated cluster instead of
+// averaging complementary colors into grey. Ignore transparent pixels and borders.
+fn cover_tint(pixels: &[u8], stride: usize, alpha: bool) -> Option<[u8; 3]> {
+    let channels = if alpha { 4 } else { 3 };
+    let mut bins = [[0u32; 4]; 512];
+    for y in (8..312).step_by(4) {
+        for x in (8..312).step_by(4) {
+            let offset = y * stride + x * channels;
+            let pixel = pixels.get(offset..offset + channels)?;
+            if alpha && pixel[3] < 160 {
+                continue;
+            }
+            let [r, g, b] = [pixel[0], pixel[1], pixel[2]];
+            let peak = r.max(g).max(b);
+            let chroma = peak - r.min(g).min(b);
+            if peak < 44 || chroma < 24 {
+                continue;
+            }
+            let index = usize::from(r >> 5) * 64 + usize::from(g >> 5) * 8 + usize::from(b >> 5);
+            let weight = u32::from(chroma);
+            let bin = &mut bins[index];
+            bin[0] += weight;
+            for (sum, value) in bin[1..].iter_mut().zip([r, g, b]) {
+                *sum += weight * u32::from(value);
+            }
+        }
+    }
+    let [weight, r, g, b] = bins.into_iter().max_by_key(|bin| bin[0])?;
+    if weight < 1500 {
+        return None;
+    }
+    Some([r, g, b].map(|v| (v / weight) as u8))
 }
 
 fn fetch(url: &Url) -> Option<Vec<u8>> {
@@ -144,10 +191,13 @@ fn lookup(key: &Key) -> Option<Cover> {
     if image.width() != 320 || image.height() != 320 {
         return None;
     }
+    let pixels = image.read_pixel_bytes();
+    let tint = cover_tint(&pixels, image.rowstride() as usize, image.has_alpha());
     Some(Cover {
+        tint,
         loaded: Instant::now(),
         url: url.into(),
-        pixels: image.read_pixel_bytes(),
+        pixels,
         stride: image.rowstride(),
         alpha: image.has_alpha(),
     })
@@ -214,6 +264,28 @@ impl Lookup {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn color_sampling_handles_alpha_and_padding() {
+        let mut data = vec![0; 1284 * 320];
+        for row in data.as_chunks_mut::<1284>().0 {
+            for (i, pixel) in row[..1280].as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                pixel.copy_from_slice(if i < 100 {
+                    &[210, 30, 140, 255]
+                } else {
+                    &[0, 255, 0, 0]
+                });
+            }
+        }
+        assert_eq!(cover_tint(&data, 1284, true), Some([210, 30, 140]));
+        assert_eq!(
+            cover_tint(&[155, 155, 155].repeat(320 * 320), 960, false),
+            None
+        );
+        assert_eq!(
+            cover_tint(&[0, 128, 220].repeat(320 * 320), 960, false),
+            Some([0, 128, 220])
+        );
+    }
     #[test]
     fn matches_title_artist_and_prefers_album() {
         let k = Key {

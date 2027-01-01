@@ -262,7 +262,7 @@ pub fn panel() -> gtk::Box {
             } else {
                 status.set_text(match signal {
                     Signal::Here(_) => "Armed · iPhone connected",
-                    Signal::Unknown => "Bluetooth state unavailable · Countdown paused",
+                    Signal::Unknown => "Bluetooth state unavailable · Countdown reset",
                     Signal::Away => "Waiting for the same iPhone to reconnect",
                 });
             }

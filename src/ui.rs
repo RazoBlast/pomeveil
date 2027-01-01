@@ -34,6 +34,9 @@ pub fn action(text: &str, style: &str) -> gtk::Button {
 }
 pub fn icon(name: &str, size: i32) -> gtk::Image {
     let paths = match name {
+        "Notifications" => {
+            r#"<path d="M4 17h16l-2-4V9a6 6 0 0 0-12 0v4ZM10 20a2.5 2.5 0 0 0 4 0"/>"#
+        }
         "history" => r#"<path d="M3 4v6h6M3 10a9 9 0 1 1 1 7M12 7v5l3 2"/>"#,
         "refresh" => r#"<path d="M20 4v6h-6M20 10a8.5 8.5 0 1 0 .1 5"/>"#,
         "Overview" => {
@@ -80,6 +83,7 @@ pub fn icon(name: &str, size: i32) -> gtk::Image {
         "Settings" => {
             r#"<circle cx="12" cy="12" r="3.2"/><path d="M10 2h4l.7 2.7 1.8 1 2.7-.6 2 3.5-2 2V13l2 2-2 3.5-2.7-.5-1.8 1-.7 3h-4l-.7-3-1.8-1-2.7.5-2-3.5 2-2v-2.4l-2-2 2-3.5 2.7.6 1.8-1Z"/>"#
         }
+        "cat" => r#"<path d="M3 11 4 3l5 4h6l5-4 1 8q3 10-9 10T3 11Z M8 12v1m8-1v1m-5 3h2"/>"#,
         "moon" => r#"<path d="M20.8 14A9 9 0 0 1 10 3.2 9.1 9.1 0 1 0 20.8 14Z"/>"#,
         "sun" => {
             r#"<circle cx="12" cy="12" r="4.3"/><path d="M12 1.5V4m0 16v2.5M1.5 12H4m16 0h2.5M4.5 4.5l1.8 1.8m11.4 11.4 1.8 1.8m0-15-1.8 1.8M6.3 17.7l-1.8 1.8"/>"#
@@ -140,6 +144,9 @@ pub fn product_art(kind: &str, model: &str, size: i32) -> gtk::Image {
         image.set_pixel_size(size);
         image.add_css_class("art");
         image.add_css_class("apple-photo");
+        if matches!(kind, "Mac" | "iPhone") {
+            image.add_css_class("accent-screen");
+        }
         image
     } else {
         art(model_art(kind, model), size)
@@ -159,6 +166,9 @@ pub fn art(kind: &str, size: i32) -> gtk::Image {
     let image = gtk::Image::from_gicon(&gtk::gio::BytesIcon::new(&glib::Bytes::from_static(data)));
     image.set_pixel_size(size);
     image.add_css_class("art");
+    if matches!(kind, "Mac" | "iPhone" | "notch" | "home" | "compact") {
+        image.add_css_class("accent-screen");
+    }
     image
 }
 pub fn add_button() -> gtk::Button {
@@ -191,7 +201,7 @@ pub fn copy(text: &str) -> gtk::Label {
     l.set_max_width_chars(55);
     l
 }
-pub fn scrolled(w: &Row) -> gtk::ScrolledWindow {
+pub fn scrolled(w: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
     gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
         .vexpand(true)

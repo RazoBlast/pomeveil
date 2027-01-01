@@ -158,17 +158,21 @@ impl Link {
             _subscriptions: subscriptions,
             input,
         };
-        let advice = profile.advice;
+        let advice = |e: gtk::glib::Error| {
+            if profile.uuid == ANCS_UUID
+                && (e.message().contains("Not connected") || e.message().contains("NotConnected"))
+            {
+                "Low Energy disconnected. Use My Devices → Reconnect iPhone."
+            } else {
+                profile.advice
+            }
+        };
         link.call(&link.paths.data, "StartNotify", None)
             .await
-            .map_err(|_| advice)?;
-        if link
-            .call(&link.paths.source, "StartNotify", None)
-            .await
-            .is_err()
-        {
+            .map_err(advice)?;
+        if let Err(e) = link.call(&link.paths.source, "StartNotify", None).await {
             let _ = link.call(&link.paths.data, "StopNotify", None).await;
-            return Err(advice);
+            return Err(advice(e));
         }
         Ok(link)
     }

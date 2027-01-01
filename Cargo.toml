@@ -5,9 +5,12 @@ edition = "2024"
 publish = false
 
 [dependencies]
+epoxy = "0.1"
+glow = "0.16"
 gtk = { package = "gtk4", version = "0.11.5", features = ["v4_20"] }
 hyper = { version = "1", features = ["http1","server"] }
 http-body-util = "0.1"
+libloading = "0.8"
 if-addrs = "0.16"
 qrcode = { version = "0.15", default-features = false }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs","crypto"] }
@@ -24,6 +27,7 @@ wayland-protocols = { version = "0.32", features = ["client","staging","unstable
 pangocairo = "0.22"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 rustix = { version = "1", features = ["event","fs"] }
+pulldown-cmark = { version = "0.13.6", default-features = false }
 
 [profile.dev]
 debug = 0

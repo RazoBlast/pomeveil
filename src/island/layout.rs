@@ -186,7 +186,7 @@ impl Config {
     }
 }
 
-fn query(request: &str) -> Option<Value> {
+pub(crate) fn query(request: &str) -> Option<Value> {
     let path = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?)
         .join("hypr")
         .join(std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?)

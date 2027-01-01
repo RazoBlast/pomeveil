@@ -112,14 +112,13 @@ fn parse_with_battery(reply: &Variant, mut read: impl FnMut(&str) -> Option<u8>)
         .filter_map(|(path, ifaces)| {
             let mut device = connected_device(ifaces)?;
             if device.kind == Kind::IPhone
-                && device.battery.is_none()
                 && ifaces["org.bluez.Device1"]
                     .get("Bonded")
                     .and_then(Variant::get::<bool>)
                     == Some(true)
                 && let Some(ch) = battery_path(&objects, path)
             {
-                device.battery = read(ch);
+                device.battery = read(ch).or(device.battery);
             }
             Some(device)
         })
@@ -266,19 +265,19 @@ mod tests {
             );
         }
         let reply = (data,).to_variant();
-        let devices = parse_with_battery(&reply, |path| {
-            assert_eq!(path, "/org/bluez/hci0/dev_1/service0010/char0011");
-            Some(46)
+        let devices = parse_with_battery(&reply, |path| match path {
+            "/org/bluez/hci0/dev_1/service0010/char0011" => Some(46),
+            "/org/bluez/hci0/dev_2/service0010/char0011" => Some(37),
+            _ => panic!("read from an unbonded device"),
         })
         .unwrap();
         assert_eq!(
             devices.iter().map(|d| d.battery).collect::<Vec<_>>(),
-            [Some(46), Some(0), None]
+            [Some(46), Some(37), None]
         );
-        assert_eq!(
-            parse_with_battery(&reply, |_| None).unwrap()[0].battery,
-            None
-        );
+        let fallback = parse_with_battery(&reply, |_| None).unwrap();
+        assert_eq!(fallback[0].battery, None);
+        assert_eq!(fallback[1].battery, Some(0));
     }
 
     #[test]

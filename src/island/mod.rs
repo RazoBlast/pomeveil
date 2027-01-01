@@ -7,8 +7,8 @@ use crate::{
     ancs::protocol::{Banner, CALL, Choice, Event},
     backend::{Device, Scan, Source},
 };
-pub(crate) use layout::Rect;
 use layout::{Config, Screen};
+pub(crate) use layout::{Rect, query as compositor_query};
 pub use settings::settings;
 use std::{
     cell::RefCell,
@@ -21,7 +21,8 @@ pub use transfer::Progress;
 pub(crate) enum Kind {
     Idle,
     Launcher,
-    Assistant(crate::aira::Display),
+    Guide,
+    Assistant(crate::aria::Display),
     Position,
     Level(levels::Transition),
     Music(bool, [bool; 3]),
@@ -61,6 +62,8 @@ pub(crate) enum Action {
     Move(i32, i32),
     Drop,
     Assistant,
+    TapAssistant,
+    Review(crate::aria::live::Review, crate::aria::live::Choice),
 }
 struct Hub {
     config: Config,
@@ -80,6 +83,7 @@ struct Hub {
     battery_rules: crate::alerts::Rules,
     batteries: [crate::alerts::Tracker; 2],
     last_scan: [Option<Vec<Device>>; 2],
+    samples: [Option<Instant>; 2],
     reduced_motion: bool,
     failed: bool,
 }
@@ -103,6 +107,7 @@ impl Hub {
             battery_rules: crate::alerts::Rules::load(),
             batteries: Default::default(),
             last_scan: [None, None],
+            samples: [None, None],
             reduced_motion: false,
             failed: false,
         }
@@ -117,6 +122,14 @@ impl Hub {
     fn deadline(&self) -> Instant {
         Instant::now() + Duration::from_secs(self.config.seconds as u64)
     }
+    fn rebase_alerts(&mut self) {
+        let mut deadline = self.deadline();
+        let step = Duration::from_secs(self.config.seconds as u64);
+        for (until, _) in &mut self.alerts {
+            *until = (*until).min(deadline);
+            deadline = *until + step;
+        }
+    }
     fn alert(&mut self, kind: Kind, title: String, detail: String) {
         if !self.enabled() && !matches!(kind, Kind::Battery) {
             return;
@@ -124,6 +137,7 @@ impl Hub {
         let id = self.next();
         if self.alerts.len() >= 8 {
             self.alerts.pop_front();
+            self.rebase_alerts();
         }
         let until = self.alerts.back().map_or_else(
             || self.deadline(),
@@ -281,8 +295,8 @@ impl Hub {
         }
     }
     fn assistant(&self) -> Option<Frame> {
-        let d = crate::aira::display()?;
-        if crate::aira::fullscreen() || self.failed {
+        let d = crate::aria::display()?;
+        if crate::aria::fullscreen() || self.failed {
             return None;
         }
         let s = self.config.select(&self.screens)?;
@@ -297,10 +311,10 @@ impl Hub {
         Some(self.accessory(s, Kind::Assistant(d), rect))
     }
     fn launcher(&self, island: Option<&Frame>) -> Option<Frame> {
-        if !crate::aira::enabled()
+        if !crate::aria::enabled()
             || !self.enabled()
             || self.positioning
-            || crate::aira::fullscreen()
+            || crate::aria::fullscreen()
         {
             return None;
         }
@@ -420,6 +434,7 @@ impl Hub {
                     self.level = None;
                 }
                 self.alerts.retain(|(_, c)| c.id != id);
+                self.rebase_alerts();
                 self.preview = None;
                 self.expanded = Some((id, false));
             }
@@ -428,7 +443,11 @@ impl Hub {
                     self.config.place(s, x, y);
                 }
             }
-            Action::Drop | Action::Move(..) | Action::Assistant => {}
+            Action::Drop
+            | Action::Move(..)
+            | Action::Assistant
+            | Action::TapAssistant
+            | Action::Review(..) => {}
         }
     }
 }
@@ -436,9 +455,30 @@ thread_local! {static HUB:RefCell<Hub>=RefCell::new(Hub::new());}
 fn with<T>(f: impl FnOnce(&mut Hub) -> T) -> T {
     HUB.with_borrow_mut(f)
 }
+pub(crate) fn assistant_available() -> bool {
+    with(|h| !h.failed && h.config.select(&h.screens).is_some())
+}
 pub fn enabled() -> bool {
     with(|h| h.enabled())
 }
+// Critically damped step, normalized to finish on the target pixel.
+pub(crate) fn spring(progress: f64) -> f64 {
+    let x = 7.5 * progress.clamp(0., 1.);
+    (1. - (1. + x) * (-x).exp()) / (1. - 8.5 * (-7.5_f64).exp())
+}
+
+#[test]
+fn spring_is_bounded_and_settles() {
+    let mut last = 0.;
+    for n in 0..=120 {
+        let t = spring(n as f64 / 100.);
+        assert!((last..=1.).contains(&t));
+        last = t;
+    }
+    assert_eq!(spring(0.), 0.);
+    assert_eq!(last, 1.);
+}
+
 pub fn motion() -> bool {
     with(|h| h.config.animate && !h.reduced_motion)
 }
@@ -450,12 +490,19 @@ pub fn answer(words: &str) -> Option<String> {
             && !words.contains("laptop")
         {
             let device = h
-                .last_scan
+                .samples
                 .iter()
-                .flatten()
-                .flatten()
-                .filter(|d| d.kind == crate::backend::Kind::IPhone)
-                .find(|d| d.battery.is_some());
+                .enumerate()
+                .filter_map(|(i, at)| Some(((*at)?, h.last_scan[i].as_ref()?)))
+                .filter(|(at, _)| at.elapsed() <= Duration::from_secs(30))
+                .filter_map(|(at, devices)| {
+                    devices
+                        .iter()
+                        .find(|d| d.kind == crate::backend::Kind::IPhone && d.battery.is_some())
+                        .map(|d| (at, d))
+                })
+                .max_by_key(|(at, _)| *at)
+                .map(|(_, d)| d);
             return Some(device.map_or_else(
                 || "iPhone battery unavailable.".into(),
                 |d| format!("{} · {}", d.name, d.level()),
@@ -505,7 +552,7 @@ pub fn duration() -> u64 {
 }
 pub fn notification(b: Option<Banner>) {
     if b.as_ref().is_some_and(|b| b.event.category == CALL) {
-        crate::aira::stop();
+        crate::aria::stop();
     }
     with(|h| {
         h.response = None;
@@ -580,13 +627,15 @@ pub fn set_battery_rules(rules: crate::alerts::Rules) {
     with(|h| {
         h.battery_rules = rules;
         h.alerts.retain(|(_, c)| !matches!(c.kind, Kind::Battery));
+        h.rebase_alerts();
         h.batteries = Default::default();
     })
 }
 pub fn devices(source: Source, result: &Scan) {
-    let Ok(current) = result else { return };
     with(|h| {
         let index = usize::from(source == Source::Bluetooth);
+        h.samples[index] = result.is_ok().then(Instant::now);
+        let Ok(current) = result else { return };
         let events = h.batteries[index].update(current, h.battery_rules);
         for (d, caption) in events {
             let detail = match d.battery {
@@ -789,16 +838,20 @@ mod tests {
     fn native_alpha_is_optional() {
         let mut h = hub();
         h.config.idle = 1;
-        let alpha = |frame: Frame| {
+        let middle = |frame: Frame| {
             let mut image = frame.render(None, 180, 36).unwrap();
             let stride = image.stride() as usize;
             let index = 18 * stride + 180 * 4;
             let data = image.data().unwrap();
-            u32::from_ne_bytes(data[index..index + 4].try_into().unwrap()) >> 24
+            u32::from_ne_bytes(data[index..index + 4].try_into().unwrap())
         };
-        assert!((200..250).contains(&alpha(h.frame().unwrap())));
+        // Both are opaque: nothing depends on the compositor blurring behind.
+        let glass = middle(h.frame().unwrap());
+        assert_eq!(glass >> 24, 255);
         h.config.translucent = false;
-        assert_eq!(alpha(h.frame().unwrap()), 255);
+        let plain = middle(h.frame().unwrap());
+        assert_eq!(plain >> 24, 255);
+        assert_ne!(glass, plain);
     }
     #[test]
     fn separate_banners_keep_music_visible() {
@@ -848,6 +901,53 @@ mod tests {
             h.frame().unwrap().card.kind,
             Kind::Notification(_)
         ));
+    }
+    #[test]
+    fn artwork_updates_in_both_orientations_and_preserves_alpha() {
+        let mut h = hub();
+        h.reduced_motion = true;
+        h.media = Some(Card {
+            id: 9,
+            kind: Kind::Music(true, [true; 3]),
+            title: "Song".into(),
+            detail: "Album".into(),
+            progress: Some(56),
+        });
+        for (vertical, expanded, w, height) in [
+            (true, false, 38, 148),
+            (true, true, 208, 264),
+            (false, false, 180, 36),
+            (false, true, 424, 82),
+        ] {
+            let mut f = h.frame().unwrap();
+            f.vertical = vertical;
+            f.expanded = expanded;
+            let render = |frame: &Frame| {
+                let mut surface = frame.render_material(None, w, height, true).unwrap();
+                surface.data().unwrap().to_vec()
+            };
+            let plain = render(&f);
+            f.art = Some(std::sync::Arc::new(crate::media::Cover::synthetic([
+                214, 30, 146,
+            ])));
+            assert_eq!(f.reveal(), 1.);
+            let tinted = render(&f);
+            assert_ne!(plain, tinted);
+            assert_eq!(&tinted[..4], &[0; 4]);
+            let mut neutral = crate::media::Cover::synthetic([214, 30, 146]);
+            neutral.tint = None;
+            f.art = Some(std::sync::Arc::new(neutral));
+            let untinted = render(&f);
+            assert_ne!(untinted, tinted);
+            for (a, b) in tinted
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(untinted.as_chunks::<4>().0.iter())
+            {
+                assert_eq!(a[3], b[3]);
+            }
+        }
     }
     #[test]
     fn only_supported_commands() {
@@ -908,4 +1008,40 @@ mod tests {
         overlay.display.send(None).unwrap();
         std::thread::sleep(Duration::from_millis(250));
     }
+}
+
+#[test]
+fn audit_alert_eviction() {
+    let mut h = Hub::new();
+    h.config.seconds = 8;
+    for n in 1..=20 {
+        h.alert(Kind::Battery, n.to_string(), String::new());
+    }
+    let (until, front) = h.alerts.front().unwrap();
+    let left = until.saturating_duration_since(Instant::now());
+    println!(
+        "{} alerts left. Front number {}, deadline in {left:?}",
+        h.alerts.len(),
+        front.title
+    );
+    assert!(left <= Duration::from_secs(9));
+}
+#[test]
+fn audit_battery_after_failed_scan() {
+    let reading = |p| {
+        Ok(vec![Device {
+            kind: crate::backend::Kind::IPhone,
+            name: "Simulated phone".into(),
+            model: "Test".into(),
+            os: None,
+            battery: Some(p),
+            charging: None,
+        }])
+    };
+    devices(Source::Usb, &reading(93));
+    devices(Source::Usb, &Err("Simulated failure".into()));
+    devices(Source::Bluetooth, &reading(24));
+    let reply = answer("phone battery").unwrap();
+    println!("Answer after USB failure and fresh Bluetooth sample: {reply}");
+    assert!(reply.contains("24%"));
 }

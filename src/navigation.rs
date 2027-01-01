@@ -1,10 +1,11 @@
-use super::{PAGES, controls, handle, navigate, themes};
+use super::{PAGES, controls, handle, navigate};
 use crate::ui::*;
 use gtk::{Align, Box as Row, gdk, glib, prelude::*};
 
 fn matches(page: &str, query: &str) -> bool {
     let keywords = match page {
         "Overview" => "home quick actions",
+        "Notifications" => "alerts messages sharing private mute",
         "My Devices" => "iphone bluetooth usb screen mirroring battery profiles",
         "Safari" => "links tabs browser qr url",
         "Notes & Clipboard" => "text copy paste history clips",
@@ -12,7 +13,7 @@ fn matches(page: &str, query: &str) -> bool {
         "AirPods" => "headphones earbuds",
         "File Sharing" => "send downloads transfer",
         "Settings" => {
-            "appearance notifications dynamic island aira proximity lock startup battery percentage motion theme color purple pink orange alerts charging"
+            "appearance notifications dynamic island aria proximity lock startup battery percentage motion theme color purple pink orange razoblast violet alerts charging"
         }
         "iCloud" => "calendar contacts sync drive dolphin nautilus",
         _ => "",
@@ -24,9 +25,14 @@ fn matches(page: &str, query: &str) -> bool {
         .all(|term| text.contains(term))
 }
 
-pub fn shell(win: &gtk::ApplicationWindow, stack: &gtk::Stack, connect: &gtk::Button) -> Row {
+pub fn shell(
+    win: &gtk::ApplicationWindow,
+    stack: &gtk::Stack,
+    connect: &gtk::Button,
+    modes: &Row,
+) -> gtk::Overlay {
     let root = row(0);
-    root.add_css_class("base");
+    let stage = crate::glass::stage(&root);
     let rail = col(0);
     rail.add_css_class("sidebar");
     rail.set_hexpand(false);
@@ -68,7 +74,7 @@ pub fn shell(win: &gtk::ApplicationWindow, stack: &gtk::Stack, connect: &gtk::Bu
         captions.push(caption);
         let b = button("nav", &line);
         b.update_property(&[gtk::accessible::Property::Label(name)]);
-        b.set_tooltip_text(Some(&format!("{name}  ·  Ctrl+{}", i + 1)));
+        b.set_tooltip_text(Some(&format!("{name}  ·  Ctrl+{}", (i + 1) % 10)));
         if i == 0 {
             b.add_css_class("selected");
         }
@@ -89,6 +95,9 @@ pub fn shell(win: &gtk::ApplicationWindow, stack: &gtk::Stack, connect: &gtk::Bu
     list.append(&empty);
     let buttons = nav.clone();
     search.connect_changed(move |s| {
+        if crate::theme::command(s) {
+            return;
+        }
         let text = s.text();
         for sep in &lines {
             sep.set_visible(text.trim().is_empty());
@@ -116,7 +125,7 @@ pub fn shell(win: &gtk::ApplicationWindow, stack: &gtk::Stack, connect: &gtk::Bu
     footer.append(&label("Pomeveil", "brand-name"));
     rail.append(&footer);
 
-    let detail = col(0);
+    let detail = gtk::Overlay::new();
     detail.set_hexpand(true);
     detail.add_css_class("detail");
     let bar = row(12);
@@ -128,9 +137,14 @@ pub fn shell(win: &gtk::ApplicationWindow, stack: &gtk::Stack, connect: &gtk::Bu
     bar.append(&spacer());
     bar.append(&crate::quick::menu(win));
     bar.append(connect);
-    bar.append(&themes());
-    detail.append(&handle(&bar));
-    detail.append(stack);
+    modes.add_css_class("theme-modes");
+    bar.append(modes);
+    // Pages scroll under the toolbar, which blurs them as they pass.
+    let frost = crate::glass::Frost::fade(&handle(&bar));
+    frost.look_through(&[&crate::glass::backdrop(&stage), stack.upcast_ref()]);
+    frost.set_valign(Align::Start);
+    detail.set_child(Some(stack));
+    detail.add_overlay(&frost);
     root.append(&detail);
     if gtk::Settings::default()
         .unwrap()
@@ -174,7 +188,10 @@ pub fn shell(win: &gtk::ApplicationWindow, stack: &gtk::Stack, connect: &gtk::Bu
                 e.select_region(0, -1);
                 return glib::Propagation::Stop;
             }
-            if let Some(i) = key.to_unicode().and_then(|c| c.to_digit(10))
+            if let Some(i) = key
+                .to_unicode()
+                .and_then(|c| c.to_digit(10))
+                .map(|i| if i == 0 { 10 } else { i })
                 && (1..=PAGES.len() as u32).contains(&i)
                 && let Some(s) = weak.upgrade()
             {
@@ -191,6 +208,13 @@ pub fn shell(win: &gtk::ApplicationWindow, stack: &gtk::Stack, connect: &gtk::Bu
         if let Some(surface) = w.surface() {
             surface.connect_layout(move |_, width, height| {
                 let Some(w) = weak.upgrade() else { return };
+                // The surface includes the window's own shadow.
+                let (x, y) = if w.is_mapped() {
+                    w.surface_transform()
+                } else {
+                    (0., 0.)
+                };
+                let (width, height) = (width - 2 * x as i32, height - 2 * y as i32);
                 let compact = width < 1010;
                 for (class, active) in [
                     ("short", height < 710),
@@ -217,7 +241,7 @@ pub fn shell(win: &gtk::ApplicationWindow, stack: &gtk::Stack, connect: &gtk::Bu
             });
         }
     });
-    root
+    stage
 }
 
 #[cfg(test)]
@@ -260,12 +284,20 @@ fn layout_check() {
     win.set_child(Some(&body));
     gtk::prelude::WidgetExt::realize(&win);
     gtk::prelude::WidgetExt::map(&body);
-    let search = body
-        .first_child()
-        .unwrap()
-        .first_child()
-        .unwrap()
-        .next_sibling()
+    fn find(w: &gtk::Widget, css: &str) -> Option<gtk::Widget> {
+        if w.has_css_class(css) {
+            return Some(w.clone());
+        }
+        let mut child = w.first_child();
+        while let Some(c) = child {
+            if let Some(button) = find(&c, css) {
+                return Some(button);
+            }
+            child = c.next_sibling();
+        }
+        None
+    }
+    let search = find(body.upcast_ref(), "page-search")
         .unwrap()
         .downcast::<gtk::SearchEntry>()
         .unwrap();
@@ -304,20 +336,9 @@ fn layout_check() {
         ("Safari", "light", 800, 675, "orange"),
         ("History", "dark", 800, 675, "pink"),
         ("Notes & Clipboard", "light", 800, 675, "purple"),
+        ("Settings", "catppuccin", 810, 670, "purple"),
+        ("Overview", "catppuccin", 1100, 758, "purple"),
     ] {
-        fn find(w: &gtk::Widget, css: &str) -> Option<gtk::Widget> {
-            if w.has_css_class(css) {
-                return Some(w.clone());
-            }
-            let mut child = w.first_child();
-            while let Some(c) = child {
-                if let Some(button) = find(&c, css) {
-                    return Some(button);
-                }
-                child = c.next_sibling();
-            }
-            None
-        }
         let swatch = find(body.upcast_ref(), &format!("swatch-{accent}"))
             .unwrap()
             .downcast::<gtk::ToggleButton>()
@@ -325,15 +346,7 @@ fn layout_check() {
         swatch.set_active(true);
         assert!(win.has_css_class(accent));
         assert_eq!(crate::read("accent").as_deref(), Some(accent));
-        let modes = body
-            .last_child()
-            .unwrap()
-            .first_child()
-            .unwrap()
-            .first_child()
-            .unwrap()
-            .last_child()
-            .unwrap();
+        let modes = find(body.upcast_ref(), "theme-modes").unwrap();
         let toggle = if theme == "dark" {
             modes.last_child()
         } else {
@@ -343,7 +356,34 @@ fn layout_check() {
         .downcast::<gtk::ToggleButton>()
         .unwrap();
         toggle.set_active(true);
-        assert_eq!(win.has_css_class("dark"), theme == "dark");
+        if theme == "catppuccin" {
+            let settings = find(body.upcast_ref(), "settings-search")
+                .unwrap()
+                .downcast::<gtk::SearchEntry>()
+                .unwrap();
+            let tabs = find(body.upcast_ref(), "settings-tabs").unwrap();
+            settings.set_text("microphone");
+            assert!(!tabs.get_visible());
+            settings.set_text("blur");
+            assert!(find(body.upcast_ref(), "search-hit").is_some());
+            assert!(!tabs.get_visible());
+            settings.set_text("");
+            assert!(tabs.get_visible());
+            let trigger = if name == "Settings" {
+                &settings
+            } else {
+                &search
+            };
+            trigger.set_text("/cat");
+            assert_eq!(trigger.text(), "");
+            assert!(win.has_css_class("catppuccin"));
+            assert_eq!(crate::accent::of(&win), "catppuccin");
+            assert_eq!(crate::read("theme").as_deref(), Some("catppuccin"));
+            assert_eq!(crate::read("catppuccin-unlocked").as_deref(), Some("yes"));
+            let (_, picker) = crate::theme::controls(&gtk::ApplicationWindow::builder().build());
+            assert_eq!(picker.selected(), 2);
+        }
+        assert_eq!(win.has_css_class("dark"), theme != "light");
         win.surface()
             .unwrap()
             .emit_by_name::<()>("layout", &[&width, &height]);
@@ -375,6 +415,7 @@ fn layout_check() {
             }
             refresh(body.upcast_ref());
             body.allocate(width, height, -1, None);
+            crate::glass::layout_snapshot();
             while glib::MainContext::default().iteration(false) {}
             std::thread::sleep(std::time::Duration::from_millis(14));
         }
@@ -400,11 +441,46 @@ fn layout_check() {
         img.save_to_png(format!("target/layout/{name}-{theme}-{accent}.png"))
             .unwrap();
     }
+    // Mapping the window lets GTK refresh Pango after a family change.
+    stack.set_visible_child_name("Settings");
+    win.set_default_size(1090, 760);
+    win.present();
+    let entry = find(body.upcast_ref(), "settings-search")
+        .unwrap()
+        .downcast::<gtk::SearchEntry>()
+        .unwrap();
+    entry.set_text("/cat");
+    for (key, name) in [
+        ("", "theme"),
+        ("microphone", "microphone"),
+        ("blur", "glass"),
+    ] {
+        entry.set_text(key);
+        glib::MainContext::default()
+            .block_on(glib::timeout_future(std::time::Duration::from_millis(420)));
+        let title = find(body.upcast_ref(), "title").unwrap();
+        let font = title
+            .pango_context()
+            .font_description()
+            .unwrap()
+            .to_string();
+        assert!(font.contains("JetBrains Mono"), "{font}");
+        let snap = gtk::Snapshot::new();
+        win.snapshot_child(&body, &snap);
+        win.renderer()
+            .unwrap()
+            .render_texture(snap.to_node().unwrap(), None)
+            .save_to_png(format!("target/layout/live-{name}.png"))
+            .unwrap();
+    }
+    win.close();
 }
 
 fn page_controls(stack: &gtk::Stack) -> Row {
     use std::{cell::RefCell, rc::Rc};
-    let controls = row(2);
+    let controls = row(0);
+    controls.add_css_class("nav-pair");
+    controls.set_valign(Align::Center);
     let trail = Rc::new(RefCell::new((Vec::<String>::new(), 0usize)));
     let back = button("nav-step", &icon("previous", 16));
     let forward = button("nav-step", &icon("next", 16));

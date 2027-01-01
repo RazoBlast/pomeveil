@@ -66,7 +66,9 @@ impl ksni::Tray for Tray {
                 StandardItem {
                     label: cmd.title.into(),
                     activate: Box::new(move |t: &mut Self| {
-                        t.present();
+                        if cmd.id != "glance" && cmd.id != "live" {
+                            t.present();
+                        }
                         t.dispatch(move |w| {
                             gio::prelude::ActionGroupExt::activate_action(&w, cmd.id, None)
                         });

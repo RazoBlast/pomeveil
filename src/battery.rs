@@ -39,7 +39,15 @@ fn draw(c: &Context, level: u8, number: bool, ink: f64) {
     c.clip();
     color(ink, 0.20);
     let _ = c.paint();
-    c.select_font_face("SF Pro Display", FontSlant::Normal, FontWeight::Bold);
+    c.select_font_face(
+        if crate::theme::cat() {
+            "JetBrains Mono"
+        } else {
+            "SF Pro Display"
+        },
+        FontSlant::Normal,
+        FontWeight::Bold,
+    );
     c.set_font_size(17.);
     let value = level.to_string();
     let Ok(bounds) = c.text_extents(&value) else {

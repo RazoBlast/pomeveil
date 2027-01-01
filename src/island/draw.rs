@@ -3,7 +3,7 @@ use crate::ancs::{
     paint::{self, SCALE, text},
     protocol::{Banner, CALL, Choice},
 };
-use gtk::cairo::{Context, Format, ImageSurface, LinearGradient};
+use gtk::cairo::{Context, Format, ImageSurface};
 use std::f64::consts::{PI, TAU};
 
 fn rounded(c: &Context, w: f64, h: f64, r: f64) {
@@ -44,6 +44,20 @@ fn controls(c: &Context, playing: bool, keys: [bool; 3]) -> Result<(), gtk::cair
 }
 
 impl Frame {
+    pub(crate) fn guide(output: String, rect: Rect) -> Self {
+        let mut f = Self::standalone(Card {
+            id: 0,
+            title: String::new(),
+            detail: String::new(),
+            kind: Kind::Guide,
+            progress: None,
+        });
+        f.rect = rect;
+        f.start = rect;
+        f.output = output;
+        f.legacy = false;
+        f
+    }
     pub(crate) fn legacy(b: Banner) -> Self {
         Self::standalone(Card {
             id: 0,
@@ -93,10 +107,38 @@ impl Frame {
         if self.animate
             && let Some(art) = &self.art
         {
-            let t = (art.loaded.elapsed().as_secs_f64() / 0.24).min(1.);
-            return 1. - (1. - t).powi(3);
+            return super::spring(art.loaded.elapsed().as_secs_f64() / 0.42);
         }
         1.
+    }
+    fn tint(&self) -> Option<[f64; 3]> {
+        self.art
+            .as_ref()?
+            .tint
+            .map(|rgb| rgb.map(|v| f64::from(v) / 255.))
+    }
+    fn highlight(&self, c: &Context, alpha: f64) {
+        let [r, g, b] = self
+            .tint()
+            .unwrap_or([1.; 3])
+            .map(|v| 1. - (1. - v) * 0.45 * self.reveal());
+        c.set_source_rgba(r, g, b, alpha);
+    }
+    fn album_glow(&self, c: &Context, w: f64, h: f64) -> Result<(), gtk::cairo::Error> {
+        if let Some([r, g, b]) = self.tint() {
+            c.save()?;
+            let gradient = gtk::cairo::LinearGradient::new(0., 0., w, h);
+            let fade = self.reveal();
+            for (at, opacity) in [(0., 0.46), (0.56, 0.10), (1., 0.24)] {
+                gradient.add_color_stop_rgba(at, r, g, b, opacity * fade);
+            }
+            rounded(c, w, h, if self.expanded { 29. } else { 18. });
+            c.set_operator(gtk::cairo::Operator::Atop);
+            c.set_source(&gradient)?;
+            c.fill()?;
+            c.restore()?;
+        }
+        Ok(())
     }
     fn artwork(&self, c: &Context, x: f64, y: f64, side: f64) -> Result<bool, gtk::cairo::Error> {
         use gtk::gdk::prelude::GdkCairoContextExt;
@@ -121,7 +163,21 @@ impl Frame {
     }
     pub fn hit(&self, x: f64, y: f64) -> Option<Action> {
         let card = &self.card;
-        if matches!(card.kind, Kind::Launcher | Kind::Assistant(_)) {
+        if matches!(card.kind, Kind::Guide) {
+            return None;
+        }
+        if let Kind::Assistant(d) = &card.kind {
+            if x >= self.rect.w as f64 - 58. && y < 54. {
+                return Some(Action::Assistant);
+            }
+            if let Some(r) = d.review {
+                return r
+                    .hit(self.rect.w as f64, self.rect.h as f64, x, y)
+                    .map(|choice| Action::Review(r, choice));
+            }
+            return Some(Action::TapAssistant);
+        }
+        if matches!(card.kind, Kind::Launcher) {
             return Some(Action::Assistant);
         }
         if matches!(card.kind, Kind::Level(_)) {
@@ -157,11 +213,37 @@ impl Frame {
         }
         Some(Action::Toggle(card.id))
     }
+    pub fn blur_shape(&self, w: i32, h: i32) -> (i32, i32, i32, i32) {
+        let (width, height, r) = match self.card.kind {
+            Kind::Launcher => (40., 40., 20.),
+            Kind::Assistant(_) => (self.rect.w as f64, self.rect.h as f64, 28.),
+            _ if self.vertical && self.expanded => (208., 264., 29.),
+            _ if self.vertical => (38., 148., 18.),
+            _ if self.expanded => (424., 82., 29.),
+            _ => (180., 36., 18.),
+        };
+        (
+            w,
+            h,
+            ((r * w as f64 / width).round() as i32).min(w / 2),
+            ((r * h as f64 / height).round() as i32).min(h / 2),
+        )
+    }
+    #[cfg(test)]
     pub fn render(
         &self,
         hover: Option<Action>,
         w: i32,
         h: i32,
+    ) -> Result<ImageSurface, gtk::cairo::Error> {
+        self.render_material(hover, w, h, false)
+    }
+    pub fn render_material(
+        &self,
+        hover: Option<Action>,
+        w: i32,
+        h: i32,
+        blur: bool,
     ) -> Result<ImageSurface, gtk::cairo::Error> {
         let card = &self.card;
         let choice = match hover {
@@ -175,25 +257,50 @@ impl Frame {
         }
         let image = ImageSurface::create(Format::ARgb32, w * SCALE, h * SCALE)?;
         let c = Context::new(&image)?;
+        if matches!(card.kind, Kind::Guide) {
+            c.scale(SCALE as f64, SCALE as f64);
+            c.translate(4., 4.);
+            let (w, h) = ((w - 8) as f64, (h - 8) as f64);
+            let [_, vivid, _] = crate::glass::tones();
+            let [r, g, b] = vivid.map(f64::from);
+            rounded(&c, w, h, 10f64.min(h / 2.).min(w / 2.));
+            c.set_source_rgba(r, g, b, 0.12);
+            c.fill_preserve()?;
+            for (stroke, color) in [
+                (7., (0., 0., 0., 0.68)),
+                (5., (1., 1., 1., 1.)),
+                (3., (r, g, b, 1.)),
+            ] {
+                c.set_line_width(stroke);
+                c.set_source_rgba(color.0, color.1, color.2, color.3);
+                c.stroke_preserve()?;
+            }
+            return Ok(image);
+        }
         if let Kind::Assistant(d) = &card.kind {
             c.scale(
                 (w * SCALE) as f64 / self.rect.w as f64,
                 (h * SCALE) as f64 / self.rect.h as f64,
             );
-            crate::aira::visual::paint(
+            crate::aria::visual::paint(
                 &c,
-                self.rect.w as f64,
-                self.rect.h as f64,
+                (self.rect.w as f64, self.rect.h as f64),
                 d,
                 self.animate,
                 false,
                 self.translucent,
+                blur,
             )?;
             return Ok(image);
         }
-        if matches!(card.kind, Kind::Launcher) {
+        if let Kind::Launcher = card.kind {
             c.scale((w * SCALE) as f64 / 40., (h * SCALE) as f64 / 40.);
-            crate::aira::visual::launcher(&c, hover == Some(Action::Assistant))?;
+            crate::aria::visual::launcher(
+                &c,
+                hover == Some(Action::Assistant),
+                self.translucent,
+                blur,
+            )?;
             return Ok(image);
         }
         let (width, height) = if self.vertical {
@@ -212,20 +319,8 @@ impl Frame {
         if matches!(card.kind, Kind::Level(_)) {
             c.push_group();
         }
-        let bg = LinearGradient::new(0., 0., 0., height);
-        bg.add_color_stop_rgba(
-            0.,
-            0.085,
-            0.085,
-            0.095,
-            if self.translucent { 0.84 } else { 1. },
-        );
-        bg.add_color_stop_rgba(1., 0., 0., 0., if self.translucent { 0.93 } else { 1. });
-        c.set_source(&bg)?;
-        c.fill_preserve()?;
-        c.set_source_rgba(1., 1., 1., 0.28);
-        c.set_line_width(1.5);
-        c.stroke()?;
+        paint::island_surface(&c, width, height, self.translucent, blur)?;
+        self.album_glow(&c, width, height)?;
         if let Kind::Level(t) = card.kind {
             let now = std::time::Instant::now();
             let fill = if self.animate {
@@ -264,6 +359,7 @@ impl Frame {
             }
             text(&c, &card.title, (36., 18., 119), 13., true, false);
             if let Kind::Music(true, _) = card.kind {
+                self.highlight(&c, 1.);
                 for (i, v) in [7., 14., 10., 5.].into_iter().enumerate() {
                     let v = self.bar(i, v);
                     c.rectangle(155. + i as f64 * 4., 18. - v / 2., 2., v);
@@ -301,7 +397,7 @@ impl Frame {
                 c.set_source_rgb(0.22, 0.22, 0.24);
                 c.rectangle(81., 67., len as f64, 2.5);
                 c.fill()?;
-                c.set_source_rgb(1., 1., 1.);
+                self.highlight(&c, 1.);
                 c.rectangle(81., 67., len as f64 * f64::from(v) / 100., 2.5);
                 c.fill()?;
             }
@@ -369,7 +465,7 @@ impl Frame {
             for (i, v) in [7., 16., 11., 20., 12., 8.].into_iter().enumerate() {
                 let v = self.bar(i, v);
                 let y = 56. + i as f64 * 7.;
-                c.set_source_rgba(1., 1., 1., 0.45 + 0.09 * i as f64);
+                self.highlight(c, 0.45 + 0.09 * i as f64);
                 c.rectangle(19. - v / 2., y, v, 2.5);
                 c.fill()?;
             }
@@ -435,7 +531,7 @@ impl Frame {
             c.set_source_rgb(0.23, 0.23, 0.25);
             c.rectangle(24., 166., 160., 3.);
             c.fill()?;
-            c.set_source_rgb(1., 1., 1.);
+            self.highlight(c, 1.);
             c.rectangle(24., 166., 1.6 * f64::from(v), 3.);
             c.fill()?;
         }

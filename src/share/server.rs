@@ -29,34 +29,88 @@ struct Api {
     key: String,
     code: String,
     upload: Arc<Semaphore>,
+    mic: Option<mic::Feed>,
 }
 
 pub(super) fn start(ip: Ipv4Addr) -> Result<Session, Box<dyn std::error::Error>> {
+    start_mode(ip, None)
+}
+
+pub(super) fn start_mode(
+    ip: Ipv4Addr,
+    mic: Option<mic::Feed>,
+) -> Result<Session, Box<dyn std::error::Error>> {
+    let ttl = if mic.is_some() {
+        Duration::from_secs(55 * 60)
+    } else {
+        TTL
+    };
     let listener = TcpListener::bind((ip, 0))?;
     listener.set_nonblocking(true)?;
     let address = listener.local_addr()?;
-    let key_pair = rcgen::KeyPair::generate()?;
-    let mut params = rcgen::CertificateParams::new(vec![ip.to_string()])?;
-    params
-        .distinguished_name
-        .push(rcgen::DnType::CommonName, "Pomeveil");
-    let now = time::OffsetDateTime::now_utc();
-    params.not_before = now - time::Duration::minutes(10);
-    params.not_after = now + time::Duration::hours(1);
-    params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
-    let cert = params.self_signed(&key_pair)?.der().clone();
-    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, cert.as_ref());
+    use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
+    let mut files = (
+        std::env::var_os("POMEVEIL_MIC_CERT"),
+        std::env::var_os("POMEVEIL_MIC_KEY"),
+    );
+    if mic.is_some() && files == (None, None) && ip.is_private() {
+        let base = crate::path("mic-tls");
+        if base.try_exists()? {
+            let dir = base.join(ip.to_string());
+            if !dir.is_dir() {
+                return Err(
+                    "Wi-Fi address changed. Prepare a new microphone certificate for this address."
+                        .into(),
+                );
+            }
+            files = (
+                Some(dir.join("server.pem").into_os_string()),
+                Some(dir.join("key.pem").into_os_string()),
+            );
+        }
+    }
+    let (certs, key) = match files {
+        (Some(cert), Some(key)) if mic.is_some() => {
+            let chain = CertificateDer::pem_file_iter(cert)?.collect::<Result<Vec<_>, _>>()?;
+            if chain.is_empty() {
+                return Err("Empty microphone certificate chain".into());
+            }
+            (chain, PrivateKeyDer::from_pem_file(key)?)
+        }
+        (Some(_), None) | (None, Some(_)) if mic.is_some() => {
+            return Err("Set both POMEVEIL_MIC_CERT and POMEVEIL_MIC_KEY".into());
+        }
+        _ => {
+            let key_pair = rcgen::KeyPair::generate()?;
+            let mut params = rcgen::CertificateParams::new(vec![ip.to_string()])?;
+            params
+                .distinguished_name
+                .push(rcgen::DnType::CommonName, "Pomeveil");
+            let now = time::OffsetDateTime::now_utc();
+            params.not_before = now - time::Duration::minutes(10);
+            params.not_after = now + time::Duration::hours(1);
+            params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
+            let cert = params.self_signed(&key_pair)?.der().clone();
+            (
+                vec![cert],
+                PrivatePkcs8KeyDer::from(key_pair.serialize_der()).into(),
+            )
+        }
+    };
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, certs[0].as_ref());
     let fingerprint = hex(digest.as_ref());
-    let key = PrivatePkcs8KeyDer::from(key_pair.serialize_der());
+    #[cfg(test)]
+    let certificate = certs[0].to_vec();
     let tls = ServerConfig::builder_with_provider(Arc::new(
         tokio_rustls::rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_safe_default_protocol_versions()?
     .with_no_client_auth()
-    .with_single_cert(vec![cert], key.into())?;
+    .with_single_cert(certs, key)?;
     let acceptor = TlsAcceptor::from(Arc::new(tls));
     let api = Api {
-        expires: Instant::now() + TTL,
+        mic,
+        expires: Instant::now() + ttl,
         board: Shared::default(),
         invite: random_key()?,
         key: random_key()?,
@@ -70,9 +124,11 @@ pub(super) fn start(ip: Ipv4Addr) -> Result<Session, Box<dyn std::error::Error>>
     let mut session = Session {
         url: format!("https://{address}/#{}", api.invite),
         fingerprint,
+        #[cfg(test)]
+        certificate,
         code: api.code.clone(),
         board: api.board.clone(),
-        expires: Instant::now() + TTL,
+        expires: api.expires,
         shutdown: Some(tx),
         worker: None,
     };
@@ -89,7 +145,7 @@ pub(super) fn start(ip: Ipv4Addr) -> Result<Session, Box<dyn std::error::Error>>
                         return;
                     };
                     let permits = Arc::new(Semaphore::new(16));
-                    let expiry = tokio::time::sleep(TTL);
+                    let expiry = tokio::time::sleep(ttl);
                     tokio::pin!(expiry);
                     loop {
                         let conn = tokio::select! {
@@ -101,6 +157,7 @@ pub(super) fn start(ip: Ipv4Addr) -> Result<Session, Box<dyn std::error::Error>>
                         let Ok(slot) = permits.clone().try_acquire_owned() else {
                             continue;
                         };
+                        let _ = socket.set_nodelay(true);
                         let tls = acceptor.clone();
                         let service = TowerToHyperService::new(router.clone());
                         tokio::spawn(async move {
@@ -110,11 +167,13 @@ pub(super) fn start(ip: Ipv4Addr) -> Result<Session, Box<dyn std::error::Error>>
                             else {
                                 return;
                             };
-                            let connection = hyper::server::conn::http1::Builder::new()
-                                .timer(TokioTimer::new())
-                                .header_read_timeout(Duration::from_secs(15))
-                                .serve_connection(TokioIo::new(stream), service);
-                            let _ = timeout(Duration::from_secs(300), connection).await;
+                            let _ = idle::serve(stream, Duration::from_secs(60), |stream| {
+                                hyper::server::conn::http1::Builder::new()
+                                    .timer(TokioTimer::new())
+                                    .header_read_timeout(Duration::from_secs(15))
+                                    .serve_connection(TokioIo::new(stream), service)
+                            })
+                            .await;
                         });
                     }
                 });
@@ -125,29 +184,54 @@ pub(super) fn start(ip: Ipv4Addr) -> Result<Session, Box<dyn std::error::Error>>
 }
 
 fn routes(api: Api) -> Router {
-    Router::new()
-        .route(
-            "/",
-            get(|| async { Html(include_str!("../../assets/phone.html")) }),
-        )
+    let router = if api.mic.is_some() {
+        Router::new()
+            .route(
+                "/",
+                get(|| async { Html(include_str!("../../assets/mic.html")) }),
+            )
+            .route(
+                "/capture.js",
+                get(|| async {
+                    (
+                        [(header::CONTENT_TYPE, "application/javascript")],
+                        include_str!("../../assets/capture.js"),
+                    )
+                }),
+            )
+            .route("/audio/{seq}", post(audio))
+            .layer(DefaultBodyLimit::max(mic::FRAME))
+    } else {
+        Router::new()
+            .route(
+                "/",
+                get(|| async { Html(include_str!("../../assets/phone.html")) }),
+            )
+            .route("/tabs", post(tabs))
+            .route("/clip", post(clip))
+            .route("/upload/{name}", put(upload))
+            .route("/download/{id}", get(download))
+            .layer(DefaultBodyLimit::max(MAX_TEXT))
+    };
+    router
         .route("/pair", post(pair))
         .route("/state", get(state))
-        .route("/tabs", post(tabs))
-        .route("/clip", post(clip))
-        .route("/upload/{name}", put(upload))
-        .route("/download/{id}", get(download))
-        .layer(DefaultBodyLimit::max(MAX_TEXT))
-        .layer(middleware::from_fn(protect))
+        .layer(middleware::from_fn_with_state(api.mic.is_some(), protect))
         .with_state(api)
 }
 
-async fn protect(req: Request, next: Next) -> Response {
+async fn protect(State(mic_page): State<bool>, req: Request, next: Next) -> Response {
     let mut resp = next.run(req).await;
     let headers = resp.headers_mut();
     headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     headers.insert("referrer-policy", "no-referrer".parse().unwrap());
     headers.insert("x-content-type-options", "nosniff".parse().unwrap());
-    headers.insert("content-security-policy","default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'".parse().unwrap());
+    let scripts = if mic_page {
+        "'self' 'unsafe-inline'"
+    } else {
+        "'unsafe-inline'"
+    };
+    headers.insert("content-security-policy", format!("default-src 'none'; connect-src 'self'; script-src {scripts}; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'").parse().unwrap());
     resp
 }
 fn auth(headers: &HeaderMap, key: &str) -> Result<(), Status> {
@@ -170,6 +254,26 @@ impl Api {
         Ok(())
     }
 }
+// A zero-length frame is an ordered stop. Delayed requests cannot revive a stopped stream.
+async fn audio(
+    State(api): State<Api>,
+    Path(seq): Path<u64>,
+    headers: HeaderMap,
+    frame: axum::body::Bytes,
+) -> Result<Status, Status> {
+    api.authorize(&headers)?;
+    if Instant::now() >= api.expires {
+        return Err(Status::GONE);
+    }
+    if !frame.is_empty() && frame.len() != mic::FRAME {
+        return Err(Status::BAD_REQUEST);
+    }
+    let feed = api.mic.ok_or(Status::NOT_FOUND)?;
+    if !feed.push(seq, &frame) {
+        return Err(Status::CONFLICT);
+    }
+    Ok(Status::NO_CONTENT)
+}
 async fn pair(State(api): State<Api>, headers: HeaderMap) -> Result<Json<Value>, Status> {
     auth(&headers, &api.invite)?;
     let mut b = api.board.lock().unwrap();
@@ -186,6 +290,9 @@ async fn state(State(api): State<Api>, headers: HeaderMap) -> Result<Json<Value>
     let b = api.board.lock().unwrap();
     if !b.approved {
         return Ok(Json(json!({"pending":true,"code":api.code})));
+    }
+    if api.mic.is_some() {
+        return Ok(Json(json!({"ready":true})));
     }
     let out = &b.outgoing;
     let files: Vec<_> = out
@@ -322,6 +429,7 @@ mod tests {
     use tower::ServiceExt;
     fn example() -> Api {
         Api {
+            mic: None,
             board: Shared::default(),
             invite: "invitation".into(),
             key: "phone".into(),
@@ -357,6 +465,110 @@ mod tests {
                 .to_vec(),
         )
     }
+    #[test]
+    #[ignore = "requires Node.js and a loopback socket, uses simulated audio"]
+    fn phone_page_loopback() {
+        use std::process::{Command, Stdio};
+        let feed = mic::Feed::default();
+        let session = start_mode(Ipv4Addr::LOCALHOST, Some(feed.clone())).unwrap();
+        let reader = feed
+            .command()
+            .unwrap()
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        session.board.lock().unwrap().approved = true;
+        let result = Command::new("timeout")
+            .args(["15", "node", "tests/aria_mic.mjs"])
+            .env("TEST_URL", &session.url)
+            .env("TEST_CERT", hex(&session.certificate))
+            .env("TEST_CODE", &session.code)
+            .status()
+            .unwrap();
+        assert!(result.success());
+        assert!(session.board.lock().unwrap().claimed);
+        assert!(feed.signal().is_none());
+        drop(session);
+        drop(feed);
+        assert_eq!(
+            reader.wait_with_output().unwrap().stdout,
+            [0, 64].repeat(640)
+        );
+    }
+
+    #[tokio::test]
+    async fn microphone_is_isolated_and_approval_gated() {
+        let mut api = example();
+        let frame = || vec![0x40; mic::FRAME];
+        assert_eq!(
+            request(&api, "POST", "/audio/1", "phone", frame()).await.0,
+            Status::NOT_FOUND
+        );
+        let feed = mic::Feed::default();
+        api.mic = Some(feed.clone());
+        for (method, path) in [
+            ("POST", "/tabs"),
+            ("POST", "/clip"),
+            ("GET", "/download/1"),
+            ("PUT", "/upload/test"),
+        ] {
+            assert_eq!(
+                request(&api, method, path, "phone", "").await.0,
+                Status::NOT_FOUND
+            );
+        }
+        assert_eq!(
+            request(&api, "POST", "/pair", "invitation", "").await.0,
+            Status::OK
+        );
+        assert_eq!(
+            request(&api, "POST", "/audio/1", "invitation", frame())
+                .await
+                .0,
+            Status::UNAUTHORIZED
+        );
+        assert_eq!(
+            request(&api, "POST", "/audio/1", "phone", frame()).await.0,
+            Status::FORBIDDEN
+        );
+        assert!(feed.signal().is_none());
+        api.board.lock().unwrap().approved = true;
+        let (_, response) = request(&api, "GET", "/state", "phone", "").await;
+        assert_eq!(
+            serde_json::from_slice::<Value>(&response).unwrap(),
+            json!({"ready":true})
+        );
+        assert_eq!(
+            request(&api, "POST", "/audio/1", "phone", "bad").await.0,
+            Status::BAD_REQUEST
+        );
+        assert_eq!(
+            request(&api, "POST", "/audio/1", "phone", vec![0; mic::FRAME + 1])
+                .await
+                .0,
+            Status::PAYLOAD_TOO_LARGE
+        );
+        assert_eq!(
+            request(&api, "POST", "/audio/1", "phone", frame()).await.0,
+            Status::NO_CONTENT
+        );
+        assert!(feed.signal().unwrap().1 > 0.5);
+        assert_eq!(
+            request(&api, "POST", "/audio/2", "phone", "").await.0,
+            Status::NO_CONTENT
+        );
+        assert_eq!(
+            request(&api, "POST", "/audio/1", "phone", frame()).await.0,
+            Status::CONFLICT
+        );
+        assert!(feed.signal().is_none());
+        api.expires = Instant::now();
+        assert_eq!(
+            request(&api, "POST", "/audio/3", "phone", frame()).await.0,
+            Status::GONE
+        );
+    }
+
     #[tokio::test]
     async fn invitation_is_single_use_and_requires_approval() {
         let api = example();

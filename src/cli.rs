@@ -19,7 +19,7 @@ const HELP: &str = "Pomeveil  •  iPhone companion for Linux
   pomeveil --headless [COMMAND] [OPTIONS]
 
 Quick Actions
-  choose, draft, history, link, music, refresh, connect
+  choose, draft, history, link, music, refresh, connect, glance, live
 
 Commands without a display
   status    List connected devices and available readings (default)

@@ -1,6 +1,6 @@
 use super::protocol::{Banner, CALL, Choice};
 use gtk::{
-    cairo::{Context, Format, ImageSurface, LinearGradient},
+    cairo::{Context, Format, ImageSurface, LinearGradient, RadialGradient},
     pango::{self, FontDescription},
 };
 use pangocairo::functions::{create_layout, show_layout};
@@ -21,7 +21,7 @@ pub(crate) fn text(
 ) {
     let (x, y, w) = rect;
     let layout = create_layout(c);
-    let mut font = FontDescription::from_string("SF Pro Display, Inter, sans-serif");
+    let mut font = FontDescription::from_string(crate::theme::font());
     font.set_absolute_size(size * pango::SCALE as f64);
     font.set_weight(if bold {
         pango::Weight::Semibold
@@ -54,6 +54,67 @@ fn initials(s: &str) -> String {
     }
 }
 
+/// Fills the current path with glass over the app's own backdrop colours.
+///
+/// Opaque on purpose: Wayland gives a client no view of the desktop behind it,
+/// so real transparency would need the compositor to do the blurring.
+pub(crate) fn glass(c: &Context, w: f64, h: f64) -> Result<(), gtk::cairo::Error> {
+    let [sky, vivid, deep] = crate::glass::tones();
+    // Bright colours stay low enough for white text.
+    let dim = |v: [f32; 3], k: f64| v.map(|x| f64::from(x) * k);
+    let base = LinearGradient::new(0., 0., w * 0.5, h);
+    for (at, v) in [(0., dim(vivid, 0.34)), (1., dim(deep, 0.55))] {
+        base.add_color_stop_rgb(at, v[0] + 0.05, v[1] + 0.05, v[2] + 0.06);
+    }
+    c.set_source(&base)?;
+    c.fill_preserve()?;
+    let reach = w.max(h);
+    for (x, y, r, v, alpha) in [
+        (w * 0.86, h * 1.15, reach * 0.55, vivid, 0.50),
+        (w * 0.62, -h * 0.35, reach * 0.42, sky, 0.24),
+    ] {
+        let glow = RadialGradient::new(x, y, 0., x, y, r);
+        let v = dim(v, 0.72);
+        for (at, k) in [(0., 1.), (0.35, 0.62), (0.7, 0.18), (1., 0.)] {
+            glow.add_color_stop_rgba(at, v[0], v[1], v[2], alpha * k);
+        }
+        c.set_source(&glow)?;
+        c.fill_preserve()?;
+    }
+    Ok(())
+}
+
+/// Shared finish for the island and its circular Aria button.
+pub(crate) fn island_surface(
+    c: &Context,
+    width: f64,
+    height: f64,
+    glass: bool,
+    native: bool,
+) -> Result<(), gtk::cairo::Error> {
+    if glass {
+        crate::glass::overlay::fill(c, width, height, native)?;
+    } else {
+        let bg = LinearGradient::new(0., 0., 0., height);
+        bg.add_color_stop_rgb(0., 0.085, 0.085, 0.095);
+        bg.add_color_stop_rgb(1., 0., 0., 0.);
+        c.set_source(&bg)?;
+        c.fill_preserve()?;
+    }
+    rim(c, width, height)
+}
+
+/// Strokes the current path as a lit glass edge: bright above, faint at the sides.
+pub(crate) fn rim(c: &Context, w: f64, h: f64) -> Result<(), gtk::cairo::Error> {
+    let light = LinearGradient::new(0., 0., w * 0.35, h);
+    for (at, alpha) in [(0., 0.62), (0.35, 0.16), (0.7, 0.12), (1., 0.40)] {
+        light.add_color_stop_rgba(at, 1., 1., 1., alpha);
+    }
+    c.set_source(&light)?;
+    c.set_line_width(1.3);
+    c.stroke()
+}
+
 pub fn render(b: &Banner, hover: Option<Choice>) -> Result<ImageSurface, gtk::cairo::Error> {
     let image = ImageSurface::create(Format::ARgb32, WIDTH * SCALE, HEIGHT * SCALE)?;
     let c = Context::new(&image)?;
@@ -66,15 +127,9 @@ pub fn render(b: &Banner, hover: Option<Choice>) -> Result<ImageSurface, gtk::ca
         c.arc(x, y, 16., end - PI / 2., end);
     }
     c.close_path();
-    let bg = LinearGradient::new(0., 0., 424., 82.);
-    bg.add_color_stop_rgba(0., 0.18, 0.19, 0.23, 0.96);
-    bg.add_color_stop_rgba(1., 0.085, 0.09, 0.115, 0.95);
-    c.set_source(&bg)?;
-    c.fill_preserve()?;
-    c.set_line_width(1.);
-    c.set_source_rgba(1., 1., 1., 0.28);
-    c.stroke_preserve()?;
-    c.clip();
+    glass(&c, 424., 82.)?;
+    rim(&c, 424., 82.)?;
+    c.new_path();
     contents(&c, b, hover)?;
     Ok(image)
 }

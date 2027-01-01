@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Aria microphone · Pomeveil</title>
+<style>
+:root { color-scheme:dark; font:17px/1.5 system-ui,sans-serif; color:#faf3ff; background:#140f1d }
+body { margin:0; display:grid; place-items:center; min-height:100svh; background:radial-gradient(ellipse at 85% 0,#65346e,transparent 65%),radial-gradient(ellipse at 0 95%,#392347,transparent 64%) }
+main { width:min(82vw,24rem); text-align:center; padding:2rem 0 }
+svg { width:4.8rem; border-radius:50%; background:linear-gradient(145deg,#ef9bff,#832899); box-shadow:0 9px 35px #0005 }
+h1 { font-size:1.8rem; line-height:1.15; letter-spacing:-.04em; margin:.7rem 0 1.4rem }
+small { color:#e7d2f0; display:block; margin:.9rem auto; font-size:.85rem }
+section { border-radius:1.5rem; padding:1.5rem; background:#ffffff0b; border:1px solid #fff3; box-shadow:0 20px 50px #0003 }
+strong { display:block; font-size:1.25rem }
+#code { font-size:2rem; letter-spacing:.16em; font-variant-numeric:tabular-nums }
+p { font-size:.93rem; color:#e9dcf1; margin:.6rem 0 }
+button { background:#f1d5ff; color:#2d143b; font:inherit; font-weight:650; border:0; border-radius:2rem; width:100%; padding:.85rem; margin-top:1rem }
+button.live { background:#ffb8cd; color:#49132a }
+#meter { height:8px; border-radius:6px; overflow:hidden; background:#ffffff25; margin:1.3rem 0 }
+#bar { height:100%; background:linear-gradient(90deg,#cf92ff,#ffbad9); transform-origin:left; transform:scaleX(0); transition:transform 70ms }
+</style>
+<main>
+<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M16 29v6m8-13v20m8-27v34m8-27v20m8-13v6" stroke="white" stroke-width="4" stroke-linecap="round"/></svg>
+<small>POMEVEIL</small><h1>Aria microphone</h1>
+<section>
+<strong id="state" role="status">Connecting…</strong>
+<div id="code"></div>
+<p id="hint">Keep this page open.</p>
+<div id="meter" hidden><div id="bar"></div></div>
+<small id="network"></small>
+<button id="toggle" hidden>Start microphone</button>
+</section>
+<small>Local Wi-Fi · Microphone only<br>Keep Safari visible and your iPhone unlocked.</small>
+</main>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const button = byId('toggle');
+const invite = location.hash.slice(1);
+history.replaceState(null, '', '/');
+let key, seq = 0, current = null, paired = false;
+function display(title, hint) {
+  byId('state').textContent = title;
+  byId('hint').textContent = hint;
+}
+async function request(path, token, body, timeout = 4000, keepalive = false) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    const res = await fetch(path, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: {Authorization:'Bearer ' + token},
+      body, keepalive, signal:controller.signal, credentials:'omit'
+    });
+    if (!res.ok) throw Error(String(res.status));
+    if (res.status !== 204) return await res.json();
+  } finally { clearTimeout(timer); }
+}
+async function pair() {
+  if (!invite) return display('Scan a new QR code', 'In Pomeveil, open Aria’s microphone settings and choose Pair iPhone.');
+  try {
+    const result = await request('/pair', invite, '');
+    key = result.key;
+    byId('code').textContent = result.code;
+    display('Check this code', 'If it matches Pomeveil, choose Approve microphone on your computer.');
+    for (;;) {
+      await new Promise(resolve => setTimeout(resolve, 800));
+      if ((await request('/state', key)).ready) break;
+    }
+    byId('code').textContent = '';
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode)
+      return display('Microphone unavailable', 'Use Safari with a trusted HTTPS certificate for this address.');
+    paired = true;
+    button.hidden = false;
+    display('Paired', 'Tap Start to send audio to Aria. Nearby voices can also trigger commands.');
+  } catch { disconnected(); }
+}
+function disconnected() {
+  paired = false;
+  button.hidden = true;
+  byId('code').textContent = '';
+  display('Connection closed', 'Check Wi-Fi and pair again in Pomeveil.');
+}
+function stop(message = 'Microphone off') {
+  const run = current;
+  if (!run) return;
+  current = null;
+  clearTimeout(run.watch);
+  run.stream?.getTracks().forEach(t => t.stop());
+  run.ctx?.close().catch(() => {});
+  run.pending = null;
+  request('/audio/' + (++seq), key, '', 1500, true).catch(() => {});
+  byId('meter').hidden = true;
+  byId('network').textContent = '';
+  button.textContent = 'Start microphone';
+  button.className = '';
+  display(message, 'Tap Start to resume.');
+}
+// Limit backlog to one in-flight packet and the newest waiting frame.
+async function send(run, pcm) {
+  if (run.busy) { run.pending = pcm; return; }
+  run.busy = true;
+  try {
+    while (current === run && pcm) {
+      const then = performance.now();
+      await request('/audio/' + (++seq), key, pcm, 1200);
+      if (current !== run) return;
+      if (then - run.updated > 500) {
+        byId('network').textContent = 'Wi-Fi · ' + Math.round(performance.now()-then) + ' ms round trip';
+        run.updated = then;
+      }
+      pcm = run.pending;
+      run.pending = null;
+    }
+  } catch {
+    if (current === run) { stop(); disconnected(); }
+  } finally { run.busy = false; }
+}
+async function start() {
+  const run = current = {updated:-500};
+  button.textContent = 'Stop microphone';
+  button.className = 'live';
+  display('Starting…', 'Allow Safari to use your microphone.');
+  try {
+    const ctx = run.ctx = new AudioContext({latencyHint:'interactive'});
+    await ctx.resume();
+    if (run !== current) return;
+    const stream = await navigator.mediaDevices.getUserMedia({video:false, audio:{
+      channelCount:1, echoCancellation:true, noiseSuppression:true, autoGainControl:true
+    }});
+    if (run !== current) { stream.getTracks().forEach(t => t.stop()); return; }
+    run.stream = stream;
+    const pause = () => { if (run === current) stop('Microphone paused'); };
+    const track = stream.getAudioTracks()[0];
+    track.onended = track.onmute = pause;
+    await ctx.audioWorklet.addModule('/capture.js');
+    if (run !== current) return;
+    const node = run.node = new AudioWorkletNode(ctx, 'aria-input');
+    run.source = ctx.createMediaStreamSource(stream);
+    node.onprocessorerror = pause;
+    run.watch = setTimeout(pause, 3500);
+    node.port.onmessage = ({data}) => {
+      if (current !== run) return;
+      clearTimeout(run.watch);
+      run.watch = setTimeout(pause, 2000);
+      byId('bar').style.transform = 'scaleX(' + Math.sqrt(data.peak) + ')';
+      send(run, data.pcm);
+    };
+    run.source.connect(node).connect(ctx.destination);
+    byId('meter').hidden = false;
+    display('Microphone on', 'Sending audio to Aria while this page is visible.');
+  } catch (e) {
+    if (current !== run) return;
+    stop();
+    display('Couldn’t start microphone', e.name === 'NotAllowedError'
+      ? 'Check Safari’s microphone permission and certificate trust.'
+      : 'Check your audio input and trusted HTTPS connection, then try again.');
+  }
+}
+button.onclick = () => { if (current) stop(); else if (paired) start(); };
+document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
+window.addEventListener('pagehide', () => stop());
+pair();
+</script>
+</html>

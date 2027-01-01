@@ -3,6 +3,11 @@
 /.sync-env/
 /.apple-art/
 
-/.aira/
+/.aria/
 
 /.desktop-tools/
+
+/.aira
+
+__pycache__/
+*.py[cod]

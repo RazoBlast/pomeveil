@@ -1,7 +1,7 @@
 mod accent;
-mod aira;
 mod alerts;
 mod ancs;
+mod aria;
 mod backend;
 mod battery;
 mod bluetooth;
@@ -11,14 +11,17 @@ mod cloud;
 mod desktop;
 mod devices;
 mod gatt;
+mod glass;
 mod history;
 mod island;
 mod media;
 mod monitor;
 mod navigation;
+mod preferences;
 mod products;
 mod quick;
 mod share;
+mod theme;
 mod tools;
 mod tray;
 mod ui;
@@ -28,7 +31,7 @@ use gtk::{Align, Box as Row, gdk, gio, glib, prelude::*};
 use std::path::PathBuf;
 use ui::*;
 
-const PAGES: [&str; 9] = [
+const PAGES: [&str; 10] = [
     "Overview",
     "My Devices",
     "File Sharing",
@@ -38,6 +41,7 @@ const PAGES: [&str; 9] = [
     "AirPods",
     "Settings",
     "iCloud",
+    "Notifications",
 ];
 fn path(key: &str) -> PathBuf {
     glib::user_data_dir().join("pomeveil").join(key)
@@ -57,18 +61,84 @@ fn read(key: &str) -> Option<String> {
     load(key).ok().flatten()
 }
 fn save(key: &str, text: &str) -> bool {
-    if std::fs::create_dir_all(path("")).is_err() {
-        return false;
+    persist(key, text).is_ok()
+}
+fn persist(key: &str, text: &str) -> Result<(), Box<dyn std::error::Error>> {
+    std::fs::create_dir_all(path(""))?;
+    gio::File::for_path(path(key)).replace_contents(
+        text.as_bytes(),
+        None,
+        false,
+        gio::FileCreateFlags::PRIVATE,
+        gio::Cancellable::NONE,
+    )?;
+    Ok(())
+}
+fn saved_switch(key: &str, initial: bool, protective: bool) -> (bool, bool) {
+    decode_switch(load(key), initial, protective)
+}
+fn decode_switch(
+    result: std::io::Result<Option<String>>,
+    initial: bool,
+    protective: bool,
+) -> (bool, bool) {
+    match result {
+        Ok(None) => (initial, true),
+        Ok(Some(v)) if v == "on" || v == "off" => (v == "on", true),
+        _ => (protective, false),
     }
-    gio::File::for_path(path(key))
-        .replace_contents(
-            text.as_bytes(),
-            None,
-            false,
-            gio::FileCreateFlags::PRIVATE,
-            gio::Cancellable::NONE,
-        )
-        .is_ok()
+}
+fn verified_save(key: &str, value: &str) -> bool {
+    persist(key, value).is_ok() && matches!(load(key),Ok(Some(v)) if v==value)
+}
+// Restrictive choices apply immediately. Never enable sharing on a failed write.
+fn privacy_switch(
+    parent: &Row,
+    switch: &gtk::Switch,
+    key: &'static str,
+    initial: bool,
+    protective: bool,
+    apply: impl Fn(bool) + 'static,
+) {
+    let (active, valid) = saved_switch(key, initial, protective);
+    switch.set_active(active);
+    apply(active);
+    let retry = action(
+        "Setting unavailable · Retry saving protected choice",
+        "soft",
+    );
+    retry.set_visible(!valid);
+    parent.append(&retry);
+    let write = move |v| verified_save(key, if v { "on" } else { "off" });
+    let weak = switch.downgrade();
+    retry.connect_clicked(move |b| {
+        if let Some(s) = weak.upgrade() {
+            b.set_visible(!write(s.is_active()));
+        }
+    });
+    let mutating = std::cell::Cell::new(false);
+    switch.connect_active_notify(move |s| {
+        if mutating.get() {
+            return;
+        }
+        let next = s.is_active();
+        if next == protective {
+            apply(next);
+        }
+        let saved = write(next);
+        if next != protective {
+            if saved {
+                apply(next);
+            } else {
+                mutating.set(true);
+                s.set_active(protective);
+                mutating.set(false);
+                apply(protective);
+            }
+        }
+        retry.set_label("Protected for this session only · Retry saving");
+        retry.set_visible(!saved);
+    });
 }
 fn handle(content: &Row) -> gtk::WindowHandle {
     let h = gtk::WindowHandle::new();
@@ -105,58 +175,6 @@ fn controls(win: &gtk::ApplicationWindow) -> gtk::WindowHandle {
     }
 
     handle(&top)
-}
-fn themes() -> Row {
-    let switches = row(2);
-    switches.add_css_class("switches");
-    switches.set_valign(Align::Center);
-    let settings = gtk::Settings::default().unwrap();
-    let initial = read("theme").unwrap_or_else(|| {
-        if settings.gtk_interface_color_scheme() == gtk::InterfaceColorScheme::Dark {
-            "dark"
-        } else {
-            "light"
-        }
-        .to_string()
-    });
-    let mut first = None;
-    for (id, symbol, tip) in [
-        ("light", "sun", "Light mode"),
-        ("dark", "moon", "Dark mode"),
-    ] {
-        let b = gtk::ToggleButton::new();
-        b.set_tooltip_text(Some(tip));
-        b.set_child(Some(&icon(symbol, 17)));
-        b.add_css_class("mode");
-        b.set_cursor_from_name(Some("pointer"));
-        if let Some(other) = &first {
-            b.set_group(Some(other))
-        } else {
-            first = Some(b.clone())
-        }
-        let settings = settings.clone();
-        b.connect_toggled(move |b| {
-            if b.is_active() {
-                settings.set_gtk_interface_color_scheme(if id == "dark" {
-                    gtk::InterfaceColorScheme::Dark
-                } else {
-                    gtk::InterfaceColorScheme::Light
-                });
-                if let Some(root) = b.root() {
-                    root.remove_css_class("dark");
-                    if id == "dark" {
-                        root.add_css_class("dark")
-                    }
-                }
-                if b.is_mapped() {
-                    save("theme", id);
-                }
-            }
-        });
-        switches.append(&b);
-        b.set_active(initial == id);
-    }
-    switches
 }
 fn navigate(stack: &gtk::Stack, b: &gtk::Button, page: &'static str) {
     let weak = stack.downgrade();
@@ -225,7 +243,7 @@ fn splash_enabled() -> bool {
     read("splash").as_deref() != Some("off")
 }
 
-fn startup(main: &Row) -> gtk::Widget {
+fn startup(main: &gtk::Overlay) -> gtk::Widget {
     if !splash_enabled() {
         return main.clone().upcast();
     }
@@ -273,71 +291,7 @@ fn startup(main: &Row) -> gtk::Widget {
     pages.upcast()
 }
 
-fn preferences(win: &gtk::ApplicationWindow, percentage: &gtk::Switch) -> Row {
-    let p = page();
-    let area = panel();
-    p.add_css_class("preferences");
-    let appearance = col(9);
-    appearance.append(&label("Appearance", "group-heading"));
-    area.add_css_class("preference-list");
-    area.set_spacing(0);
-    area.append(&accent::picker(win));
-    let battery = row(8);
-    let title = "Battery percentage";
-    battery.append(&label(title, "card-title"));
-    battery.append(&spacer());
-    percentage.update_property(&[gtk::accessible::Property::Label(title)]);
-    battery.append(percentage);
-    area.append(&battery);
-    let startup = row(8);
-    let title = "Show splash screen on startup";
-    startup.append(&label(title, "card-title"));
-    startup.append(&spacer());
-    let toggle = gtk::Switch::new();
-    toggle.update_property(&[gtk::accessible::Property::Label(title)]);
-    toggle.set_active(splash_enabled());
-    let warning = copy("Couldn’t save your startup preference.");
-    warning.set_visible(false);
-    area.append(&startup);
-    area.append(&warning);
-    toggle.connect_active_notify(move |s| {
-        warning.set_visible(!save("splash", if s.is_active() { "on" } else { "off" }));
-    });
-    startup.append(&toggle);
-    let line = row(8);
-    line.append(&label("Reduce motion", "card-title"));
-    line.append(&spacer());
-    let s = gtk::Switch::new();
-    let settings = gtk::Settings::default().unwrap();
-    s.set_active(!settings.is_gtk_enable_animations());
-    s.connect_active_notify(move |s| {
-        settings.set_gtk_enable_animations(!s.is_active());
-        save("motion", if s.is_active() { "reduced" } else { "full" });
-    });
-    line.append(&s);
-    area.append(&line);
-    for r in [&battery, &startup, &line] {
-        r.add_css_class("preference-row");
-    }
-    s.update_property(&[gtk::accessible::Property::Label("Reduce motion")]);
-    appearance.append(&area);
-    p.append(&appearance);
-    p.append(&alerts::settings());
-    p.append(&island::settings());
-    p.append(&desktop::proximity());
-    p.append(&aira::settings());
-    p.append(&media::settings());
-    p.append(&ancs::settings());
-    let about = panel();
-    about.append(&art("Pomeveil", 66));
-    let title = label("Pomeveil", "section");
-    title.set_halign(Align::Center);
-    about.append(&title);
-    about.append(&copy(concat!("Version ",env!("CARGO_PKG_VERSION")," · Local USB and Bluetooth discovery. Profiles and notes stay on this computer. Use Connect to share tabs, text and files over Wi-Fi.")));
-    p.append(&about);
-    p
-}
-fn workspace(win: &gtk::ApplicationWindow) -> (Row, gtk::Stack) {
+fn workspace(win: &gtk::ApplicationWindow) -> (gtk::Overlay, gtk::Stack) {
     let sharing = share::Sharing::new(win);
     let stack = gtk::Stack::builder()
         .transition_type(gtk::StackTransitionType::Crossfade)
@@ -345,7 +299,15 @@ fn workspace(win: &gtk::ApplicationWindow) -> (Row, gtk::Stack) {
         .build();
 
     let devices = devices::Devices::new(win);
-    let main = navigation::shell(win, &stack, sharing.connect_button());
+    let (modes, theme) = theme::controls(win);
+    let main = navigation::shell(win, &stack, sharing.connect_button(), &modes);
+    let parent = win.downgrade();
+    quick::register(win, &stack, "glance", move || {
+        if let Some(win) = parent.upgrade() {
+            aria::glance::show(&win);
+        }
+    });
+    quick::register(win, &stack, "live", aria::live::toggle);
     quick::register(win, &stack, "music", || {});
     let connect = sharing.connect_button().downgrade();
     quick::register(win, &stack, "connect", move || {
@@ -387,9 +349,10 @@ fn workspace(win: &gtk::ApplicationWindow) -> (Row, gtk::Stack) {
             "Now Playing" => media::view(),
             "Safari" => tools::browser(win, &stack, &sharing),
             "iCloud" => cloud::page_content(),
-            _ => preferences(win, &devices.monitor.percentage),
+            "Notifications" => ancs::center::page_content(),
+            _ => preferences::view(win, &devices.monitor.percentage, &theme),
         };
-        let view = scrolled(&content);
+        let view = scrolled(&glass::Columns::clamp(&content, 1360));
         view.set_hscrollbar_policy(gtk::PolicyType::Automatic);
         stack.add_named(&view, Some(name));
     }
@@ -397,8 +360,9 @@ fn workspace(win: &gtk::ApplicationWindow) -> (Row, gtk::Stack) {
 }
 fn build(app: &gtk::Application, background: bool) {
     if let Some(win) = app
-        .active_window()
-        .or_else(|| app.windows().into_iter().next())
+        .windows()
+        .into_iter()
+        .find(|w| w.is::<gtk::ApplicationWindow>())
     {
         win.present();
         return;
@@ -418,10 +382,12 @@ fn build(app: &gtk::Application, background: bool) {
     let win = gtk::ApplicationWindow::builder()
         .application(app)
         .title("Pomeveil")
-        .default_width(1100)
-        .default_height(758)
+        .default_width(1180)
+        .default_height(780)
         .build();
     win.add_css_class("pomeveil");
+    // Rounds the backdrop with the window.
+    win.set_overflow(gtk::Overflow::Hidden);
     let blank = row(0);
     blank.set_visible(false);
     win.set_titlebar(Some(&blank));
@@ -488,7 +454,7 @@ fn main() -> glib::ExitCode {
         "Open a Quick Action",
         Some("NAME"),
     );
-    app.connect_shutdown(|_| aira::stop());
+    app.connect_shutdown(|_| aria::stop());
     app.connect_startup(|app| {
         for (id, key) in [
             ("quit", "<Primary>q"),
@@ -506,7 +472,13 @@ fn main() -> glib::ExitCode {
             if options.contains("background") || !quick::COMMANDS.iter().any(|cmd| cmd.id == id) {
                 return glib::ExitCode::from(2);
             }
-            app.activate();
+            if id == "glance" || id == "live" {
+                if !command.is_remote() {
+                    build(app, true);
+                }
+            } else {
+                app.activate();
+            }
             let Some(win) = app
                 .windows()
                 .into_iter()
@@ -514,7 +486,10 @@ fn main() -> glib::ExitCode {
             else {
                 return glib::ExitCode::FAILURE;
             };
-            if let Some(startup) = win.child().and_downcast::<gtk::Stack>() {
+            if id != "glance"
+                && id != "live"
+                && let Some(startup) = win.child().and_downcast::<gtk::Stack>()
+            {
                 startup.set_visible_child_name("main");
             }
             gio::prelude::ActionGroupExt::activate_action(&win, &id, None);
@@ -534,6 +509,20 @@ fn main() -> glib::ExitCode {
 mod tests {
     use super::*;
     use std::io::ErrorKind;
+    #[test]
+    fn invalid_privacy_settings_use_protected_values() {
+        for safe in [false, true] {
+            assert_eq!(decode_switch(Ok(None), !safe, safe), (!safe, true));
+            assert_eq!(
+                decode_switch(Ok(Some("unknown".into())), !safe, safe),
+                (safe, false)
+            );
+            assert_eq!(
+                decode_switch(Err(ErrorKind::PermissionDenied.into()), !safe, safe),
+                (safe, false)
+            );
+        }
+    }
     #[test]
     fn only_missing_files_get_defaults() {
         assert!(

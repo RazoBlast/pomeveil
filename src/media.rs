@@ -114,7 +114,7 @@ fn clock(s: f64) -> String {
 }
 
 thread_local! {
- static MPRIS: Cell<bool>=Cell::new(crate::read("mpris").as_deref()!=Some("off"));
+ static MPRIS: Cell<bool>=Cell::new(crate::saved_switch("mpris",true,false).0);
  static ART: Cell<bool>=Cell::new(crate::read("album-art").as_deref()==Some("on"));
 }
 pub fn settings() -> Row {
@@ -128,16 +128,14 @@ pub fn settings() -> Row {
         line.append(&label(name, "card-title"));
         line.append(&spacer());
         let s = gtk::Switch::new();
-        s.set_active(setting.get());
         s.update_property(&[gtk::accessible::Property::Label(name)]);
-        s.connect_active_notify(move |s| {
-            setting.set(s.is_active());
-            crate::save(key, if s.is_active() { "on" } else { "off" });
-        });
         line.append(&s);
         panel.append(&line);
+        crate::privacy_switch(&panel, &s, key, key == "mpris", false, move |v| {
+            setting.set(v)
+        });
     }
-    panel.append(&copy("MPRIS shares iPhone playback with local media apps. Cover lookup sends the artist and song title to Apple’s iTunes Search service."));
+    panel.append(&copy("MPRIS shares iPhone playback with local media apps. Cover lookup sends the artist and song title to Apple’s iTunes Search service. Cover colors tint Now Playing and Dynamic Island."));
     panel
 }
 
@@ -205,6 +203,7 @@ impl Transport {
 
 struct Player {
     cover: gtk::Image,
+    album_style: gtk::CssProvider,
     disc: Row,
     title: gtk::Label,
     subtitle: gtk::Label,
@@ -218,12 +217,51 @@ struct Player {
     pending: Cell<Option<u8>>,
 }
 
+fn album_css(tint: Option<[u8; 3]>) -> String {
+    let Some([r, g, b]) = tint else {
+        return String::new();
+    };
+    let color = format!("{r},{g},{b}");
+    format!(
+        ".pomeveil .player .album-cover {{
+        box-shadow: 0 12px 30px rgba(0,0,0,0.22), 0 8px 48px rgba({color},0.54);
+    }}
+    .pomeveil .player progressbar progress {{
+        background-color: rgb({color});
+        background-image: linear-gradient(rgba(255,255,255,0.35),rgba(255,255,255,0.12));
+    }}
+    .pomeveil .player .play-toggle {{
+        box-shadow: inset 0 1px 0 rgba(255,255,255,0.42), 0 5px 22px rgba({color},0.46);
+    }}"
+    )
+}
+
 impl Player {
     fn artwork(&self, cover: Option<&std::sync::Arc<Cover>>) {
+        self.album_style
+            .load_from_string(&album_css(cover.and_then(|art| art.tint)));
         self.cover.set_visible(cover.is_some());
         self.disc.set_visible(cover.is_none());
         if let Some(art) = cover {
             self.cover.set_paintable(Some(&art.texture()));
+            if crate::island::motion() {
+                let weak_art = std::sync::Arc::downgrade(art);
+                self.cover.set_opacity(0.);
+                self.cover.add_tick_callback(move |image, _| {
+                    let Some(art) = weak_art.upgrade() else {
+                        return glib::ControlFlow::Break;
+                    };
+                    let t = crate::island::spring(art.loaded.elapsed().as_secs_f64() / 0.42);
+                    image.set_opacity(t);
+                    if t >= 1. {
+                        glib::ControlFlow::Break
+                    } else {
+                        glib::ControlFlow::Continue
+                    }
+                });
+            } else {
+                self.cover.set_opacity(1.);
+            }
         } else {
             self.cover.clear();
         }
@@ -452,8 +490,15 @@ pub fn view() -> Row {
     body.append(&info);
     card.append(&body);
     page.append(&card);
+    let album_style = gtk::CssProvider::new();
+    gtk::style_context_add_provider_for_display(
+        &cover.display(),
+        &album_style,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+    );
     let player = Rc::new(Player {
         cover,
+        album_style,
         disc,
         source,
         title,
@@ -507,6 +552,25 @@ pub fn view() -> Row {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn album_style_clears_without_color() {
+        assert!(album_css(None).is_empty());
+        assert!(album_css(Some([18, 122, 210])).contains("rgb(18,122,210)"));
+    }
+    #[test]
+    #[ignore = "checks dynamic styles with GTK on a display"]
+    fn album_styles_parse() {
+        gtk::init().unwrap();
+        let provider = gtk::CssProvider::new();
+        let errors = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let reported = errors.clone();
+        provider.connect_parsing_error(move |_, _, error| {
+            reported.borrow_mut().push(error.to_string())
+        });
+        provider.load_from_string(&album_css(Some([30, 90, 240])));
+        provider.load_from_string(&album_css(None));
+        assert!(errors.borrow().is_empty(), "{:?}", errors.borrow());
+    }
     #[test]
     fn ams_updates_and_supported_controls() {
         let mut t = Track::default();

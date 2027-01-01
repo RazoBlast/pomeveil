@@ -3,13 +3,14 @@ use gtk::{gio, prelude::*};
 
 #[derive(Debug, PartialEq)]
 pub(super) enum Action<'a> {
+    Site(String),
     Launch(&'a str),
     Search(&'a str),
     Dictate(&'a str),
     Write(&'a str),
 }
 
-fn after<'a>(text: &'a str, prefixes: &[&str]) -> Option<&'a str> {
+pub(super) fn after<'a>(text: &'a str, prefixes: &[&str]) -> Option<&'a str> {
     prefixes.iter().find_map(|p| {
         let head = text.get(..p.len())?;
         let tail = &text[p.len()..];
@@ -21,15 +22,79 @@ fn after<'a>(text: &'a str, prefixes: &[&str]) -> Option<&'a str> {
     })
 }
 
-pub(super) fn parse(text: &str) -> Option<Action<'_>> {
+pub(super) fn request(text: &str) -> &str {
     let mut text = text.trim();
     for group in [
-        &["hey aira", "aira"][..],
+        &[
+            "hey aria", "hey arya", "hey ira", "hey era", "hey area", "hey ayra", "hey aira",
+            "aria",
+        ][..],
         &["could you", "can you", "would you"],
         &["please"],
     ] {
         text = after(text, group).unwrap_or(text);
     }
+    text
+}
+
+// Normalize only an explicit navigation target. Never join unrelated words,
+// search a transcript for embedded links, or interpret a URL as a command.
+pub(super) fn domain(raw: &str) -> Option<String> {
+    let raw = raw
+        .trim_matches([' ', ',', '.', '!', '?', '"', '“', '”'])
+        .to_lowercase();
+    let raw = raw
+        .strip_prefix("https://")
+        .or_else(|| raw.strip_prefix("http://"))
+        .unwrap_or(&raw);
+    let mut name = String::new();
+    for part in raw.strip_suffix('/').unwrap_or(raw).split_whitespace() {
+        let part = match part {
+            "dot" => ".",
+            "dash" | "hyphen" => "-",
+            other => other,
+        };
+        if !name.is_empty() && !name.ends_with(['.', '-']) && !part.starts_with(['.', '-']) {
+            return None;
+        }
+        name.push_str(part);
+    }
+    if !name.contains('.')
+        || !name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-'))
+    {
+        return None;
+    }
+    let url::Host::Domain(ascii) = url::Host::parse(&name).ok()? else {
+        return None;
+    };
+    if ascii.len() > 253
+        || ascii.split('.').any(|label| {
+            label.is_empty() || label.len() > 63 || label.starts_with('-') || label.ends_with('-')
+        })
+    {
+        return None;
+    }
+    let suffix = ascii.rsplit_once('.')?.1;
+    (suffix.starts_with("xn--")
+        || suffix.len() >= 2 && suffix.bytes().all(|b| b.is_ascii_alphabetic()))
+    .then_some(ascii)
+}
+
+pub(super) fn site_request(text: &str) -> Option<String> {
+    let target = after(
+        request(text),
+        &["open", "launch", "visit", "go to", "navigate to", "head to"],
+    )?;
+    domain(target)
+}
+
+pub(super) fn parse(text: &str) -> Option<Action<'_>> {
+    if let Some(site) = site_request(text) {
+        return Some(Action::Site(site));
+    }
+    let text = request(text);
     let target = text.trim_end_matches(['.', '!', '?']).trim_end();
     if let Some(name) = after(target, &["launch", "open", "start the app"]) {
         return Some(Action::Launch(name));
@@ -56,7 +121,7 @@ fn app_key(name: &str) -> String {
     name.to_lowercase().replace([' ', '-'], "")
 }
 
-pub(super) fn launch(name: &str) -> Result<String> {
+pub(super) fn resolve_app(name: &str) -> Result<gio::AppInfo> {
     let key = app_key(name);
     let mut matches = gio::AppInfo::all().into_iter().filter(|app| {
         app.should_show()
@@ -70,6 +135,11 @@ pub(super) fn launch(name: &str) -> Result<String> {
     if matches.next().is_some() {
         return Err("Several apps match. Use a more specific menu name.");
     }
+    Ok(app)
+}
+
+pub(super) fn launch(name: &str) -> Result<String> {
+    let app = resolve_app(name)?;
     app.launch(&[], None::<&gio::AppLaunchContext>)
         .map_err(|_| "I couldn’t launch that app.")?;
     Ok(format!("Opening {}.", app.name()))
@@ -91,7 +161,7 @@ pub(super) async fn search(query: &str) -> Result<String> {
 
 pub(super) fn draft(text: &str) -> String {
     let window = gtk::Window::builder()
-        .title("Aira · Draft")
+        .title("Aria · Draft")
         .default_width(510)
         .default_height(330)
         .build();
@@ -188,7 +258,7 @@ mod tests {
                 widget
                     .downcast::<gtk::Window>()
                     .ok()
-                    .filter(|w| w.title().as_deref() == Some("Aira · Draft"))
+                    .filter(|w| w.title().as_deref() == Some("Aria · Draft"))
             })
             .unwrap();
         assert!(window.is_visible());
@@ -197,7 +267,7 @@ mod tests {
     #[test]
     fn routes_explicit_requests_only() {
         assert_eq!(
-            parse("Aira, could you please open Firefox?"),
+            parse("Aria, could you please open Firefox?"),
             Some(Action::Launch("Firefox"))
         );
         assert_eq!(

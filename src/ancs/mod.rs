@@ -1,3 +1,4 @@
+pub(crate) mod center;
 pub(crate) mod overlay;
 pub(crate) mod paint;
 pub(crate) mod protocol;
@@ -70,12 +71,26 @@ pub fn settings() -> gtk::Box {
 }
 
 async fn listen(link: &Link, toggle: &gtk::Switch, state: &gtk::Label) -> &'static str {
+    center::begin();
     let mut feed = Feed::default();
     let mut pending = VecDeque::<Banner>::new();
     let mut showing: Option<(Event, Instant)> = None;
+    let mut revision = center::revision();
     let mut checked = Instant::now();
     status(state, ACTIVE);
     while toggle.is_active() {
+        if revision != center::revision() {
+            revision = center::revision();
+            showing = None;
+            pending.retain_mut(|item| {
+                if let Some(next) = center::visible(item.clone()) {
+                    *item = next;
+                    true
+                } else {
+                    false
+                }
+            });
+        }
         if checked.elapsed() > Duration::from_secs(8) {
             if !link.current().await {
                 return LOST;
@@ -98,6 +113,11 @@ async fn listen(link: &Link, toggle: &gtk::Switch, state: &gtk::Label) -> &'stat
                 Input::Data(bytes) => match feed.data(&bytes) {
                     Ok(Some(b)) => {
                         status(state, ACTIVE);
+                        center::remember(&b);
+                        pending.retain(|old| old.event.uid != b.event.uid);
+                        let Some(b) = center::visible(b) else {
+                            continue;
+                        };
                         if pending.len() >= 12 {
                             pending.pop_back();
                         }
@@ -143,6 +163,9 @@ async fn listen(link: &Link, toggle: &gtk::Switch, state: &gtk::Label) -> &'stat
         if showing.is_none()
             && let Some(b) = pending.pop_front()
         {
+            let Some(b) = center::visible(b) else {
+                continue;
+            };
             let ttl = if b.event.category == CALL {
                 90
             } else {

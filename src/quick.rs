@@ -7,7 +7,7 @@ pub struct Command {
     pub icon: &'static str,
     page: &'static str,
 }
-pub const COMMANDS: [Command; 7] = [
+pub const COMMANDS: [Command; 9] = [
     Command {
         id: "choose",
         title: "Choose Files…",
@@ -50,6 +50,18 @@ pub const COMMANDS: [Command; 7] = [
         icon: "tabs",
         page: "",
     },
+    Command {
+        id: "live",
+        title: "Aria Live",
+        icon: "bolt",
+        page: "",
+    },
+    Command {
+        id: "glance",
+        title: "Aria Glance",
+        icon: "Clipboard",
+        page: "",
+    },
 ];
 
 pub fn register(
@@ -76,12 +88,19 @@ pub fn menu(win: &gtk::ApplicationWindow) -> gtk::MenuButton {
     list.add_css_class("quick-menu");
     let heading = label("Quick Actions", "group-heading");
     list.append(&heading);
+    let pane = crate::glass::Frost::pane(&list, 18.);
     let pop = gtk::Popover::builder()
-        .child(&list)
+        .child(&pane)
         .has_arrow(false)
         .halign(gtk::Align::End)
         .build();
     pop.add_css_class("quick-popover");
+    let weak = win.downgrade();
+    pop.connect_show(move |_| {
+        if let Some(under) = weak.upgrade().and_then(|win| win.child()) {
+            pane.look_through(&[&under]);
+        }
+    });
     for cmd in COMMANDS {
         let line = row(10);
         line.append(&icon(cmd.icon, 16));

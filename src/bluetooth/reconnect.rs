@@ -19,7 +19,7 @@ fn target(objects: &Objects) -> Option<(ObjectPath, String, String)> {
         let phone = connected_device(ifaces)?;
         let dev = ifaces.get("org.bluez.Device1")?;
         if phone.kind != Kind::IPhone
-            || phone.battery.is_some()
+            || le_connected(ifaces)
             || dev.get("Bonded")?.get::<bool>() != Some(true)
             || !has_ancs(dev)
         {
@@ -41,6 +41,14 @@ fn target(objects: &Objects) -> Option<(ObjectPath, String, String)> {
     let one = candidates.next()?;
     candidates.next().is_none().then_some(one)
 }
+fn le_connected(ifaces: &Interfaces) -> bool {
+    ifaces
+        .get(LE)
+        .and_then(|le| le.get("Connected"))
+        .and_then(Variant::get::<bool>)
+        == Some(true)
+}
+
 fn can_connect(ifaces: &Interfaces) -> bool {
     ifaces.get(LE).is_some_and(|le| {
         le.get("Bonded").and_then(Variant::get::<bool>) == Some(true)
@@ -109,7 +117,7 @@ pub(crate) async fn request() -> &'static str {
         Some(&args),
     )
     .await;
-    let mut status = "No battery response. Check the Bluetooth connection on your iPhone.";
+    let mut status = "Low Energy did not connect. Open Bluetooth settings on the iPhone and check Share System Notifications.";
     if active {
         let deadline = Instant::now() + Duration::from_secs(58);
         let mut requested = false;
@@ -133,14 +141,13 @@ pub(crate) async fn request() -> &'static str {
                 requested = true;
                 call(&bus, phone.as_str(), LE, "Connect", None).await;
             }
-            if ifaces.contains_key("org.bluez.Battery1")
-                || ifaces
-                    .get(LE)
-                    .and_then(|le| le.get("Connected"))
-                    .and_then(Variant::get::<bool>)
-                    == Some(true)
+            if le_connected(ifaces)
+                || (!ifaces.contains_key(LE)
+                    && !initial[&phone].contains_key("org.bluez.Battery1")
+                    && ifaces.contains_key("org.bluez.Battery1"))
             {
-                status = "Low Energy connected. Waiting for the iPhone’s battery reading.";
+                status =
+                    "Low Energy connected. Refreshing the iPhone battery and notification status.";
                 break;
             }
             glib::timeout_future(Duration::from_secs(1)).await;
@@ -168,6 +175,25 @@ mod tests {
     fn probe_target() {
         let objects = snapshot().unwrap().1.get::<(Objects,)>().unwrap().0;
         assert!(target(&objects).is_some());
+    }
+    #[test]
+    fn cached_percentage_does_not_imply_low_energy() {
+        let mut phone = Interfaces::from([
+            (
+                "org.bluez.Battery1".into(),
+                Properties::from([("Percentage".into(), 80u8.to_variant())]),
+            ),
+            (
+                "org.bluez.Bearer.BREDR1".into(),
+                Properties::from([("Connected".into(), true.to_variant())]),
+            ),
+        ]);
+        assert!(!le_connected(&phone));
+        phone.insert(
+            LE.into(),
+            Properties::from([("Connected".into(), true.to_variant())]),
+        );
+        assert!(le_connected(&phone));
     }
     #[test]
     fn never_dial_an_unbonded_or_connected_bearer() {

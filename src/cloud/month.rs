@@ -398,13 +398,17 @@ pub(crate) async fn agenda(tomorrow: bool) -> String {
     let Some(root) = ACTIVE.with_borrow(Clone::clone) else {
         return "Select a synced calendar first.".into();
     };
-    let day = today().add_days(i32::from(tomorrow)).unwrap();
+    let Some(day) = today().add_days(i32::from(tomorrow)).ok() else {
+        return "Calendar date unavailable.".into();
+    };
+    let folder = root.join("calendar");
     let (year, month) = (day.year(), day.month());
-    let Ok(Some(data)) =
-        gio::spawn_blocking(move || load(root.join("calendar"), year, month)).await
-    else {
+    let Ok(Some(data)) = gio::spawn_blocking(move || load(folder, year, month)).await else {
         return "Couldn’t read your calendar.".into();
     };
+    if !ACTIVE.with_borrow(|active| active.as_ref() == Some(&root)) {
+        return "Calendar selection changed.".into();
+    }
     let Some(events) = data["days"][day.day_of_month().to_string()]
         .as_array()
         .filter(|v| !v.is_empty())

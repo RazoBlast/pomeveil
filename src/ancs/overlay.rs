@@ -29,6 +29,9 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 use crate::island::{Action, Frame, Rect};
 use std::time::Instant;
 use wayland_client::protocol::wl_output::{self, WlOutput};
+use wayland_protocols::ext::background_effect::v1::client::{
+    ext_background_effect_manager_v1 as fx, ext_background_effect_surface_v1 as surface_fx,
+};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub struct Overlay {
     pub display: Sender<Option<Frame>>,
@@ -66,11 +69,23 @@ pub(crate) fn hit(event: Event, x: f64, y: f64) -> Option<Choice> {
 struct Surface {
     base: wl_surface::WlSurface,
     role: layer::ZwlrLayerSurfaceV1,
+    effect: Option<surface_fx::ExtBackgroundEffectSurfaceV1>,
+    blur: Option<(i32, i32, i32, i32)>,
     ready: bool,
     geometry: Rect,
 }
 
+impl Drop for Surface {
+    fn drop(&mut self) {
+        if let Some(f) = self.effect.take() {
+            f.destroy();
+        }
+        self.role.destroy();
+        self.base.destroy();
+    }
+}
 struct State {
+    blur_available: bool,
     surface: Option<Surface>,
     banner: Option<Frame>,
     hover: Option<Action>,
@@ -93,7 +108,9 @@ fn run(rx: Receiver<Option<Frame>>, out: Sender<Action>) -> Result<()> {
     let shell: shell::ZwlrLayerShellV1 = globals.bind(&q, 1..=4, ())?;
     let shm: wl_shm::WlShm = globals.bind(&q, 1..=1, ())?;
     let _seat: wl_seat::WlSeat = globals.bind(&q, 5..=7, ())?;
+    let effects: Option<fx::ExtBackgroundEffectManagerV1> = globals.bind(&q, 1..=1, ()).ok();
     let mut s = State {
+        blur_available: false,
         surface: None,
         banner: None,
         hover: None,
@@ -138,10 +155,7 @@ fn run(rx: Receiver<Option<Frame>>, out: Sender<Action>) -> Result<()> {
         };
         let update = if closing && began.elapsed().as_millis() >= 150 && update.is_none() {
             closing = false;
-            if let Some(v) = s.surface.take() {
-                v.role.destroy();
-                v.base.destroy();
-            }
+            s.surface = None;
             s.banner = None;
             conn.flush()?;
             continue;
@@ -171,10 +185,7 @@ fn run(rx: Receiver<Option<Frame>>, out: Sender<Action>) -> Result<()> {
             let replace = s.banner.as_ref().map(|f| (&f.output, f.legacy))
                 != next.as_ref().map(|f| (&f.output, f.legacy));
             if replace {
-                if let Some(v) = s.surface.take() {
-                    v.role.destroy();
-                    v.base.destroy();
-                }
+                s.surface = None;
                 s.grab = None;
             }
             if s.banner.as_ref().map(|f| (&f.card.kind, f.expanded))
@@ -198,16 +209,18 @@ fn run(rx: Receiver<Option<Frame>>, out: Sender<Action>) -> Result<()> {
             let fade = f.reveal() < 1. || f.changing_level();
             s.dirty |= fade || revealing;
             revealing = fade;
-            if f.pulsing() && pulse.elapsed().as_millis() >= 60 {
+            if f.pulsing() && pulse.elapsed().as_millis() >= 15 {
                 s.dirty = true;
                 pulse = Instant::now();
             }
             let t = if f.animate {
-                ((began.elapsed().as_millis() / 16) as f64 / if closing { 8. } else { 14. }).min(1.)
+                crate::island::spring(
+                    began.elapsed().as_secs_f64() / if closing { 0.145 } else { 0.29 },
+                )
             } else {
                 1.
             };
-            let rect = origin.interpolate(f.rect, 1. - (1. - t).powi(3));
+            let rect = origin.interpolate(f.rect, t);
             if current != rect {
                 s.dirty = true;
                 current = rect;
@@ -219,13 +232,20 @@ fn run(rx: Receiver<Option<Frame>>, out: Sender<Action>) -> Result<()> {
                     .find(|(_, _, name)| *name == f.output)
                     .map(|(_, o, _)| o);
                 let base = compositor.create_surface(&q, ());
+                if matches!(f.card.kind, crate::island::Kind::Guide) {
+                    // A highlight must never intercept a pointer event.
+                    let empty = compositor.create_region(&q, ());
+                    base.set_input_region(Some(&empty));
+                    empty.destroy();
+                }
                 let role = shell.get_layer_surface(
                     &base,
                     output,
                     shell::Layer::Overlay,
                     match f.card.kind {
-                        crate::island::Kind::Launcher => "pomeveil-aira-button",
-                        crate::island::Kind::Assistant(_) => "pomeveil-aira",
+                        crate::island::Kind::Guide => "pomeveil-aria-guide",
+                        crate::island::Kind::Launcher => "pomeveil-aria-button",
+                        crate::island::Kind::Assistant(_) => "pomeveil-aria",
                         _ if f.legacy => "pomeveil-notifications",
                         _ => "pomeveil-island",
                     }
@@ -255,6 +275,11 @@ fn run(rx: Receiver<Option<Frame>>, out: Sender<Action>) -> Result<()> {
                 base.set_buffer_scale(SCALE);
                 base.commit();
                 s.surface = Some(Surface {
+                    effect: effects
+                        .as_ref()
+                        .filter(|_| !f.legacy)
+                        .map(|e| e.get_background_effect(&base, &q, ())),
+                    blur: None,
                     base,
                     role,
                     ready: false,
@@ -276,7 +301,32 @@ fn run(rx: Receiver<Option<Frame>>, out: Sender<Action>) -> Result<()> {
                 v.role.set_margin(current.y, right, 0, left);
                 v.role.set_size(current.w as u32, current.h as u32);
             }
-            let mut image = b.render(s.hover, current.w, current.h)?;
+            let blur = (s.blur_available && b.translucent && v.effect.is_some())
+                .then(|| b.blur_shape(current.w, current.h));
+            if blur != v.blur
+                && let Some(effect) = &v.effect
+            {
+                if let Some((w, h, rx, ry)) = blur {
+                    let region = compositor.create_region(&q, ());
+                    for y in 0..ry {
+                        let edge = 1. - (y as f64 + 0.5) / ry as f64;
+                        let x = (rx as f64 * (1. - (1. - edge * edge).sqrt())).ceil() as i32;
+                        if w > 2 * x {
+                            region.add(x, y, w - 2 * x, 1);
+                            region.add(x, h - y - 1, w - 2 * x, 1);
+                        }
+                    }
+                    if h > ry * 2 {
+                        region.add(0, ry, w, h - 2 * ry);
+                    }
+                    effect.set_blur_region(Some(&region));
+                    region.destroy();
+                } else {
+                    effect.set_blur_region(None);
+                }
+                v.blur = blur;
+            }
+            let mut image = b.render_material(s.hover, current.w, current.h, blur.is_some())?;
             let mut file = File::from(memfd_create("pomeveil-banner", MemfdFlags::CLOEXEC)?);
             let stride = image.stride();
             let data = image.data()?;
@@ -317,7 +367,9 @@ fn run(rx: Receiver<Option<Frame>>, out: Sender<Action>) -> Result<()> {
                         .as_ref()
                         .is_some_and(|f| f.animate && current != f.rect)
                 {
-                    12_000_000
+                    10_000_000
+                } else if s.banner.as_ref().is_some_and(Frame::pulsing) {
+                    16_000_000
                 } else {
                     32_000_000
                 },
@@ -380,9 +432,26 @@ impl Dispatch<WlOutput, ()> for State {
         }
     }
 }
+delegate_noop!(State:ignore surface_fx::ExtBackgroundEffectSurfaceV1);
+impl Dispatch<fx::ExtBackgroundEffectManagerV1, ()> for State {
+    fn event(
+        s: &mut Self,
+        _: &fx::ExtBackgroundEffectManagerV1,
+        e: fx::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let fx::Event::Capabilities { flags } = e {
+            s.blur_available = matches!(flags,WEnum::Value(f) if f.contains(fx::Capability::Blur));
+            s.dirty = true;
+        }
+    }
+}
 delegate_noop!(State:ignore wl_compositor::WlCompositor);
 delegate_noop!(State:ignore wl_shm::WlShm);
 delegate_noop!(State:ignore wl_shm_pool::WlShmPool);
+delegate_noop!(State:ignore wayland_client::protocol::wl_region::WlRegion);
 delegate_noop!(State:ignore wl_surface::WlSurface);
 delegate_noop!(State:ignore wl_buffer::WlBuffer);
 delegate_noop!(State:ignore shell::ZwlrLayerShellV1);
@@ -408,8 +477,6 @@ impl Dispatch<layer::ZwlrLayerSurfaceV1, ()> for State {
                 v.ready = true;
             }
             layer::Event::Closed => {
-                v.role.destroy();
-                v.base.destroy();
                 s.surface = None;
                 s.dirty = true;
             }
@@ -604,4 +671,36 @@ mod tests {
             overlay.display.send(None).unwrap();
         }
     }
+}
+
+#[test]
+#[ignore = "requires a Wayland compositor with background blur"]
+fn compositor_blur() -> Result<()> {
+    let (out, _) = std::sync::mpsc::channel();
+    let conn = Connection::connect_to_env()?;
+    let (globals, mut queue) = registry_queue_init::<State>(&conn)?;
+    let q = queue.handle();
+    let _compositor: wl_compositor::WlCompositor = globals.bind(&q, 4..=5, ())?;
+    let _shell: shell::ZwlrLayerShellV1 = globals.bind(&q, 1..=4, ())?;
+    let _shm: wl_shm::WlShm = globals.bind(&q, 1..=1, ())?;
+    let _seat: wl_seat::WlSeat = globals.bind(&q, 5..=7, ())?;
+    let _effects: Option<fx::ExtBackgroundEffectManagerV1> = globals.bind(&q, 1..=1, ()).ok();
+    let mut s = State {
+        blur_available: false,
+        surface: None,
+        banner: None,
+        hover: None,
+        outputs: Vec::new(),
+        pointer_at: (0, 0),
+        grab: None,
+        pressed: None,
+        dirty: false,
+        out,
+        pointer: None,
+        manager: globals.bind(&q, 1..=1, ()).ok(),
+        cursor: None,
+    };
+    queue.roundtrip(&mut s)?;
+    assert!(s.blur_available);
+    Ok(())
 }

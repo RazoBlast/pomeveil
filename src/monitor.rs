@@ -42,7 +42,7 @@ impl Monitor {
             airpods: col(12),
             phones: col(8),
             refresh: action("Refresh", "link"),
-            reconnect: action("Reconnect battery", "link"),
+            reconnect: action("Reconnect iPhone", "link"),
             reconnect_status: copy(""),
             requesting: Cell::new(false),
             window: window.downgrade(),
@@ -58,7 +58,7 @@ impl Monitor {
                 m.render();
             }
         });
-        monitor.reconnect.set_tooltip_text(Some("Request a Bluetooth Low Energy connection for up to 60 seconds. Your laptop name may be visible nearby."));
+        monitor.reconnect.set_tooltip_text(Some("Restore notifications and live battery readings over Bluetooth Low Energy. Your laptop name may be visible nearby for up to 60 seconds."));
         monitor.reconnect_status.set_visible(false);
         let weak = Rc::downgrade(&monitor);
         monitor.reconnect.connect_clicked(move |_|{
@@ -157,7 +157,7 @@ impl Monitor {
         let percentage = self.percentage.is_active();
         let mut count = 0;
         let mut notices = Vec::new();
-        let mut missing = 0;
+        let mut phones_connected = 0;
         for source in Source::ALL {
             let result = self.feed(source).last.borrow();
             let note = match result.as_ref() {
@@ -166,11 +166,8 @@ impl Monitor {
                 Some(Ok(found)) if found.is_empty() => source.idle(),
                 Some(Ok(found)) => {
                     for device in found {
-                        if source == Source::Bluetooth
-                            && device.kind == Kind::IPhone
-                            && device.battery.is_none()
-                        {
-                            missing += 1;
+                        if source == Source::Bluetooth && device.kind == Kind::IPhone {
+                            phones_connected += 1;
                         }
                         self.devices.append(&line(source, device, percentage));
                         if device.kind == Kind::AirPods {
@@ -210,8 +207,8 @@ impl Monitor {
             notices.push(status);
         }
         self.reconnect
-            .set_visible(missing == 1 || self.requesting.get());
-        if missing != 1 && !self.requesting.get() {
+            .set_visible(phones_connected == 1 || self.requesting.get());
+        if phones_connected != 1 && !self.requesting.get() {
             self.reconnect_status.set_visible(false);
         }
         for status in notices {

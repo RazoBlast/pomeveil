@@ -69,7 +69,9 @@ impl Sharing {
             glib::Propagation::Proceed
         });
         popup.add_controller(keys);
-        popup.set_child(Some(&content));
+        let face = col(0);
+        face.append(&content);
+        popup.set_child(Some(&crate::glass::sheet(&face)));
         let share = Self(Rc::new(Desk {
             session: RefCell::new(None),
             parent: parent.downgrade(),
@@ -428,7 +430,7 @@ fn entry(name: &str) -> Row {
     line.append(&title);
     line
 }
-fn interfaces() -> Vec<(String, Ipv4Addr)> {
+pub(super) fn interfaces() -> Vec<(String, Ipv4Addr)> {
     let mut list: Vec<_> = if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
@@ -447,7 +449,7 @@ fn interfaces() -> Vec<(String, Ipv4Addr)> {
     list
 }
 
-fn qr(text: &str, target: usize) -> Option<gtk::Picture> {
+pub(super) fn qr(text: &str, target: usize) -> Option<gtk::Picture> {
     let code = qrcode::QrCode::new(text).ok()?;
     let side = code.width() + 8;
     let scale = (target / side).max(1);

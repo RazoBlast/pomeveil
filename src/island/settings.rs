@@ -221,7 +221,7 @@ pub fn settings() -> Row {
     let d = drag.clone();
     enabled.connect_active_notify(move |s| {
         d.set_active(false);
-        crate::aira::stop();
+        crate::aria::stop();
         with(|h| {
             h.config.enabled = s.is_active();
             h.alerts.clear();
@@ -307,7 +307,7 @@ pub fn settings() -> Row {
     field(&right, "Duration (s)", &time);
     switch(&right, "Respect Waybar", |c| &mut c.respect);
     switch(&right, "Animations", |c| &mut c.animate);
-    switch(&left, "Island transparency", |c| &mut c.translucent);
+    switch(&left, "Island glass", |c| &mut c.translucent);
     switch(&left, "Volume & brightness", |c| &mut c.levels);
     super::levels::start(&panel);
     switch(&right, "Separate notifications", |c| &mut c.separate);
@@ -337,7 +337,8 @@ pub fn settings() -> Row {
         if weak.upgrade().is_none() {
             return glib::ControlFlow::Break;
         }
-        if crate::aira::enabled() {
+        let glass_changed = crate::glass::overlay::refresh();
+        if crate::aria::enabled() {
             accessories.get_or_insert_with(|| [Overlay::start(), Overlay::start()]);
         } else {
             accessories = None;
@@ -350,7 +351,9 @@ pub fn settings() -> Row {
         {
             loop {
                 match worker.clicks.try_recv() {
-                    Ok(Action::Assistant) => crate::aira::listen(),
+                    Ok(Action::Review(review, choice)) => crate::aria::live::choose(review, choice),
+                    Ok(Action::TapAssistant) => crate::aria::live::tap(),
+                    Ok(Action::Assistant) => crate::aria::listen(),
                     Ok(Action::Drop) => {
                         drag.set_active(false);
                     }
@@ -370,12 +373,12 @@ pub fn settings() -> Row {
         });
         if let Some([launcher, assistant]) = accessories.as_ref() {
             let button = with(|h| h.launcher(frame.as_ref()));
-            if previous_launcher != button {
+            if previous_launcher != button || (glass_changed && button.is_some()) {
                 let _ = launcher.display.send(button.clone());
                 previous_launcher = button;
             }
             let panel = with(|h| h.assistant());
-            if previous_assistant != panel {
+            if previous_assistant != panel || (glass_changed && panel.is_some()) {
                 let _ = assistant.display.send(panel.clone());
                 previous_assistant = panel;
             }
@@ -385,7 +388,7 @@ pub fn settings() -> Row {
             let _ = separate.display.send(banner.clone());
             previous_banner = banner;
         }
-        if previous != frame {
+        if previous != frame || (glass_changed && frame.is_some()) {
             let _ = overlay.display.send(frame.clone());
             previous = frame;
         }
